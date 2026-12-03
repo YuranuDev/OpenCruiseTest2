@@ -8,6 +8,8 @@
 //                                   同じ範囲に消音中の警告があれば、新しい警告も消音で始める。
 //                                   sound はその警告だけの音の id(systemSound.soundOptions("alert") の id。空 = 設定どおり)。
 //                                   複数の警告が鳴っているときは、いちばん新しい警告の音で鳴らす(topSound)
+//   WarningAlarm.shot(sound)        警告音を 1 クールだけ鳴らす(消音するまで鳴らす警告とは別。登録も消音も無い)。
+//                                   「一定間隔で鳴らす」「アプリ開始時に鳴らす」ルール(AlertRules の beepMode)が使う
 //   WarningAlarm.clear(key)         警告が解除された・ウィジェットが消えた
 //   WarningAlarm.acknowledge(key)   確認した(タップ)。その警告が解除されるまで、その分のビープは止める。
 //                                   同じ範囲(group)の警告もまとめて確認済みにする(操作のリンク)
@@ -51,6 +53,9 @@ QtObject {
     signal beep()
     /// 注意音を 1 回鳴らす合図(Main.qml が受けて鳴らす。続けて来ても SystemSound が間引く)。sound はその注意だけの音の id(空 = 設定どおり)
     signal cautionBeep(string sound)
+    /// 警告音を 1 クール鳴らす合図(Main.qml が受けて鳴らす)。sound はそのルールだけの音の id(空 = 設定どおり)
+    signal alertShot(string sound)
+    function shot(sound) { alertShot(sound || "") }
     /// 注意値を超えたときに呼ぶ(注意音を 1 回)。sound はそのルールだけの音の id(省くと設定どおり)
     function caution(sound) { cautionBeep(sound || "") }
 

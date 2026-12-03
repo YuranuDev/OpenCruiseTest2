@@ -25,6 +25,9 @@
 #                         メモリから決めた値(この数まで)のまま。メモリが足りないと Killed(終了コード 137)で止まる。
 #                         auto.conf は毎回作り直すので、再開(--build)のときも付ける
 #   --no-tui              whiptail(画面のダイアログ)を使わず、文字の質問だけで進める
+#   --allow-fs            作業フォルダのファイルシステムの「種類」(v9fs・9p・NTFS・共有フォルダなど)で弾かない(環境変数 OC_ALLOW_FS=1 でも同じ)。
+#                         chmod・大文字小文字・リンクを実際に試す確認は残るので、それが通らないフォルダでは止まる。
+#                         速度や安定は保証しない(WSL の /mnt/c など v9fs 上は遅く、ビルドが止まることがある)
 #
 # 作業フォルダの中身:
 #   sources/            openembedded-core・bitbake・meta-openembedded・meta-qt6・meta-intel
@@ -55,7 +58,7 @@ URL_INTEL="${OC_URL_INTEL:-https://git.yoctoproject.org/meta-intel}"
 
 # ============================================================================ 引数
 WORKDIR="${OPENCRUISE_OS_WORKDIR:-$HOME/opencruise-yocto}"
-MODE=wizard; ASSUME_YES=0; ACCEPT_LICENSES=0; USE_TUI=1; JOBS="${OC_JOBS:-}"; CONFIG_ONLY=0; UPDATE=0; PUBLISH_FLAG=0
+MODE=wizard; ASSUME_YES=0; ACCEPT_LICENSES=0; USE_TUI=1; JOBS="${OC_JOBS:-}"; ALLOW_FS="${OC_ALLOW_FS:-0}"; CONFIG_ONLY=0; UPDATE=0; PUBLISH_FLAG=0
 while [ $# -gt 0 ]; do
     case "$1" in
         --workdir) WORKDIR="${2:-}"; shift 2 ;;
@@ -73,6 +76,7 @@ while [ $# -gt 0 ]; do
         --accept-licenses) ACCEPT_LICENSES=1; shift ;;
         --no-tui) USE_TUI=0; shift ;;
         --jobs) JOBS="${2:-}"; shift 2 ;;
+        --allow-fs) ALLOW_FS=1; shift ;;
         -h|--help) awk 'NR>1 && /^#/{sub(/^# ?/,""); print; next} NR>1{exit}' "$0"; exit 0 ;;
         *) echo "不明なオプション: $1(--help で使い方)" >&2; exit 2 ;;
     esac
@@ -219,8 +223,10 @@ do_check() {
     if userns_ok; then ok "ユーザー名前空間が使えます(BitBake の作業のネットワーク分離)"
     elif [ -f "$APPARMOR_PROFILE" ]; then ok "ユーザー名前空間: AppArmor に BitBake 用の許可があります($APPARMOR_PROFILE)"
     else ng "ユーザー名前空間が使えません(Ubuntu 23.10 以降の AppArmor の制限。BitBake が止まります)"; bad=1; fi
-    if fs_ok "$WORKDIR"; then ok "作業フォルダのファイルシステム: ${FS_TYPE}(Linux の権限・大文字小文字・リンクが使える)"
-    else ng "作業フォルダ $WORKDIR のファイルシステム(${FS_TYPE})は Yocto で使えません(${FS_WHY})。ext4 / xfs / btrfs のフォルダを --workdir で指定してください(共有フォルダ・NTFS・exFAT・FAT は不可)"; bad=1; fi
+    if fs_ok "$WORKDIR"; then
+        ok "作業フォルダのファイルシステム: ${FS_TYPE}(Linux の権限・大文字小文字・リンクが使える)"
+        [ "$ALLOW_FS" = 1 ] && info "--allow-fs: ファイルシステムの種類(${FS_TYPE})での除外は行いません。遅い・途中で止まることがあります"
+    else ng "作業フォルダ $WORKDIR のファイルシステム(${FS_TYPE})は Yocto で使えません(${FS_WHY})。ext4 / xfs / btrfs のフォルダを --workdir で指定してください(共有フォルダ・NTFS・exFAT・FAT は不可。種類だけで弾かれているときは --allow-fs)"; bad=1; fi
     v="$(free_gb "$WORKDIR")"
     if [ "$v" -ge 150 ]; then ok "空き容量: ${v}GB($WORKDIR)"
     elif [ "$v" -ge "${OC_MIN_FREE_GB:-90}" ]; then ok "空き容量: ${v}GB(少なめ。作業ファイルの自動削除を「はい」にすると足ります)"
@@ -243,7 +249,9 @@ fs_ok() {
     local d="$1" t r=0
     while [ ! -d "$d" ]; do d="$(dirname "$d")"; done
     FS_TYPE="$(stat -f -c %T "$d" 2>/dev/null || echo '?')"
-    case "$FS_TYPE" in vfat|msdos|exfat|ntfs|fuseblk|vboxsf|v9fs|9p|cifs|smb2|smb|nfs|drvfs|prl_fs|vmhgfs|fuse*) FS_WHY="共有・Windows 向けの形式"; return 1 ;; esac
+    if [ "$ALLOW_FS" != 1 ]; then   # --allow-fs のときは種類では弾かず、下の実際の確認(chmod・大文字小文字・リンク)だけで判断する
+        case "$FS_TYPE" in vfat|msdos|exfat|ntfs|fuseblk|vboxsf|v9fs|9p|cifs|smb2|smb|nfs|drvfs|prl_fs|vmhgfs|fuse*) FS_WHY="共有・Windows 向けの形式"; return 1 ;; esac
+    fi
     [ -w "$d" ] || { FS_WHY="書き込めない"; return 1; }
     t="$(mktemp -d "$d/.oc-fscheck.XXXXXX" 2>/dev/null)" || { FS_WHY="書き込めない"; return 1; }
     : > "$t/a"
@@ -390,7 +398,7 @@ qt_branch() {
 do_fetch() {
     step "レイヤーの取得(Yocto $RELEASE)"
     mkdir -p "$SOURCES"
-    fs_ok "$WORKDIR" || { ng "作業フォルダ $WORKDIR のファイルシステム(${FS_TYPE})は Yocto で使えません(${FS_WHY})。ext4 などのフォルダを --workdir で指定してください"; return 1; }
+    fs_ok "$WORKDIR" || { ng "作業フォルダ $WORKDIR のファイルシステム(${FS_TYPE})は Yocto で使えません(${FS_WHY})。ext4 などのフォルダを --workdir で指定してください(種類だけで弾かれているときは --allow-fs)"; return 1; }
     LOCK_NEW=""
     get_layer openembedded-core "$URL_OECORE" "$RELEASE" "$CORE" || return 1
     local bb; bb="$(lock_get bitbake 1)"

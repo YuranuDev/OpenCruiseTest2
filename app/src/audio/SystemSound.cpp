@@ -374,6 +374,9 @@ QUrl SystemSound::urlFor(const QString &category, const QString &id) const {
 
 QString SystemSound::effectiveSound(const QString &category) const {
     // ルール別の音は警告音・注意音だけ。空なら設定「効果音」で選んだ音
+    if (category == kAlert && alertShotActive_) {
+        return alertShotSound_.isEmpty() ? selectedSound(category) : alertShotSound_;   // playAlertOnce の音
+    }
     if (category == kAlert && !alertSound_.isEmpty()) {
         return alertSound_;
     }
@@ -686,6 +689,7 @@ void SystemSound::setAlertSound(const QString &id) {
         return;
     }
     alertSound_ = id;
+    alertShotActive_ = false;
     loadCategory(kAlert);   // 鳴らしている途中(ずっと鳴らす)なら、loadCategory が新しい音で鳴らし直す
     emit alertSoundChanged();
 }
@@ -702,8 +706,27 @@ void SystemSound::playCaution(const QString &id) {
     play(QStringLiteral("caution"));
 }
 
+void SystemSound::playAlertOnce(const QString &id) {
+    if (alertMuted_ || (alertContinuous_ && alertActive_)) {
+        return;   // 消音するまで鳴らす警告が鳴っている間は、そちらに任せる
+    }
+    if (!alertShotActive_ || id != alertShotSound_) {
+        alertShotActive_ = true;
+        alertShotSound_ = id;
+        loadCategory(kAlert);
+    }
+    onAudio([this]() {
+        alert_->stop(); // 前の 1 回が残っていても頭から鳴らし直す
+        playEffect(alert_, alertPending_);
+    });
+}
+
 void SystemSound::updateAlertLoop() {
     const bool loop = alertContinuous_ && alertActive_ && !alertMuted_;
+    if (loop && alertShotActive_) {
+        alertShotActive_ = false;   // 1 回だけ鳴らした音から、鳴らす警告の音へ戻す
+        loadCategory(kAlert);
+    }
     if (loop && !alertLooping_) {
         alertLooping_ = true;
         onAudio([this]() {
@@ -808,6 +831,10 @@ void SystemSound::play(const QString &name) {
         }
     } else if (name == QStringLiteral("alert")) {
         if (!alertMuted_ && !(alertContinuous_ && alertActive_)) { // ずっと鳴らしている間は、ループに任せる
+            if (alertShotActive_) {
+                alertShotActive_ = false;   // playAlertOnce の音から、鳴らす警告の音へ戻す
+                loadCategory(kAlert);
+            }
             onAudio([this]() {
                 alert_->stop(); // 前の 1 回が残っていても頭から鳴らし直す
                 playEffect(alert_, alertPending_);

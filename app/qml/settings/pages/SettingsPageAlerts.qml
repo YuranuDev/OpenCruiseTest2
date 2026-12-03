@@ -410,6 +410,34 @@ SettingsPage {
                     }
                     SettingsRow {
                         visible: rule.beep
+                        label: "音の鳴らし方"
+                        description: (isWarn ? "「消音するまで」: 出ている間、消音するまで鳴らし続けます。" : "「出たとき 1 回」: 出たときに 1 回だけ鳴らします。")
+                                     + "「一定間隔」: 出ている間、決めた間隔ごとに 1 クール(音を 1 回)鳴らします(消音の操作は要りません。解除されると止まります)。"
+                                     + "「アプリ開始時」: アプリを開始して条件の値がそろったとき、条件を満たしていれば 1 クールだけ鳴らします(エンジンの始動は待たないので、"
+                                     + "「エンジンが始動してから」はオフにしてください)"
+                        stacked: true
+                        SettingsChoice {
+                            readonly property var ids: ["hold", "repeat", "startup"]
+                            model: [isWarn ? "消音するまで" : "出たとき 1 回", "一定間隔で 1 クール", "アプリ開始時に 1 クール"]
+                            currentIndex: Math.max(0, ids.indexOf(rule.beepMode))
+                            onPicked: (i) => AlertRules.updateRule(rule.id, { beepMode: ids[i] })
+                        }
+                    }
+                    SettingsRow {
+                        visible: rule.beep && rule.beepMode === "repeat"
+                        label: "鳴らす間隔"
+                        description: "出たときにまず 1 クール鳴らし、出ている間はこの間隔ごとに 1 クール鳴らします(例: 60 秒なら 1 分ごと)"
+                        WSStepper {
+                            value: rule.repeatSec
+                            from: 5
+                            to: 3600
+                            step: 5
+                            suffix: " 秒"
+                            onMoved: (v) => AlertRules.updateRule(rule.id, { repeatSec: v })
+                        }
+                    }
+                    SettingsRow {
+                        visible: rule.beep
                         label: isWarn ? "警告音の種類" : "注意音の種類"
                         description: "この警告だけで鳴らす音を選びます。「設定どおり」は 設定 > 音 > 効果音 で選んだ" + (isWarn ? "警告音" : "注意音")
                                      + "です。選ぶと試しに鳴らします。"

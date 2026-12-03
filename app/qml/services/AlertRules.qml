@@ -8,7 +8,12 @@
 //     armedOnly    エンジンが始動してから(can.warningsArmed)だけ見る
 //     message      見出し(通知の見出し・メーターの帯のメッセージ)
 //     banner       メーターの帯にメッセージを出すか(false なら色・アイコンだけ)
-//     beep         警告: 消音するまで警告音を鳴らす / 注意: なったときに注意音を 1 回
+//     beep         警告: 消音するまで警告音を鳴らす / 注意: なったときに注意音を 1 回(beepMode が "hold" のとき)
+//     beepMode     音の鳴らし方(beep のとき)。"hold" = 上のとおり(既定) /
+//                  "repeat" = 出ている間、repeatSec 秒ごとに 1 クール(出たときにまず 1 クール。消音はない) /
+//                  "startup" = アプリを開始して、条件の値が最初にそろったときに、条件を満たしていれば 1 クールだけ(1 回の起動で 1 回)
+//                  1 クール = 警告は警告音を 1 回、注意は注意音を 1 回(WarningAlarm.shot / caution)
+//     repeatSec    beepMode が "repeat" のときの間隔 [秒](既定 60)
 //     sound        beep のときの音(このルールだけの音)。空 = 設定 > 音 > 効果音で選んだ警告音(注意音)。
 //                  id は systemSound.soundOptions("alert" / "caution") の id("none" / "synth" / "builtin:…" / "user:…")。
 //                  警告が同時に複数出ているときは、いちばん新しい警告の音で鳴る(WarningAlarm.topSound)
@@ -57,7 +62,9 @@ QtObject {
         // エンジン ECU(K-Line)の車両異常。故障コードの「現在」は現在起きている・起きかけているもの、「過去」は記録だけのもの
         dtcCurrent: { title: "故障コード(現在)", icon: "mdi:car-wrench", onText: "ある", offText: "ない" },
         dtcPast:    { title: "故障コード(過去)", icon: "history", onText: "ある", offText: "ない" },
-        mil:        { title: "チェックランプ", icon: "mdi:engine-outline", onText: "点灯している", offText: "消えている" }
+        mil:        { title: "チェックランプ", icon: "mdi:engine-outline", onText: "点灯している", offText: "消えている" },
+        // 運転席のシートベルト。「未装着」で出すときは、比べ方を「オフ」にする
+        seatbelt:   { title: "シートベルト", icon: "mdi:seatbelt", onText: "装着されている", offText: "装着されていない" }
     })
     // 条件の選択肢に出す順: 計測値を分類(走行・エンジン・燃料…。VehicleSignals)ごとに(各分類の中は車両信号 → ECU)
     //   → そのほかの数値(スマホの電池) → 車両異常 → 状態。データ元(VIN / SEN / ECU)では分けない
@@ -98,7 +105,7 @@ QtObject {
     function sourceGroupTitle(group) {
         if (group === "number") return "そのほかの数値(スマホの電池)"
         if (group === "diag") return "車両異常(故障コード・チェックランプ)"
-        if (group === "state") return "状態(エンジン・バック・Android Auto・スマホ・車両データ)"
+        if (group === "state") return "状態(エンジン・バック・シートベルト・Android Auto・スマホ・車両データ)"
         return VehicleSignals.groupTitle(group.slice(2))
     }
 
@@ -139,6 +146,7 @@ QtObject {
         case "aa": return androidAuto.stateKey === "connected" || androidAuto.stateKey === "streaming"
         case "phone": return phoneStatus.connected
         case "vehicle": return can.dataAvailable
+        case "seatbelt": return can.dataAvailable ? can.seatbeltFastened : undefined
         case "dtcCurrent": return ecu.available ? ecu.currentDtcCount > 0 : undefined
         case "dtcPast": return ecu.available ? ecu.pastDtcCount > 0 : undefined
         case "mil": return ecu.available ? ecu.milOn : undefined
@@ -178,7 +186,7 @@ QtObject {
         const src = source || "coolant"
         const lv = level === "caution" ? "caution" : "warn"
         const spec = numberSpec(src)
-        const cond = { source: src, op: spec ? (spec.warnBelow ? "below" : "above") : "on", value: 0, value2: 0 }
+        const cond = { source: src, op: spec ? (spec.warnBelow ? "below" : "above") : (src === "seatbelt" ? "off" : "on"), value: 0, value2: 0 }
         if (spec) {
             // メーターの既定の警告値・注意値があればそれ。無ければ範囲の 8 割(以下で出るものは 2 割)
             const def = gaugeDefaults(src)
@@ -191,13 +199,13 @@ QtObject {
         return { id: newId(), enabled: true, level: lv, conditions: [cond], holdSec: 0, armedOnly: true,
                  message: (spec && lv === "warn" && spec.warnMessage) ? spec.warnMessage
                           : sourceTitle(src) + (lv === "warn" ? "の警告" : "に注意"),
-                 banner: true, beep: lv === "warn", sound: "", popup: "once", popupDetail: true, showOnGauge: true,
+                 banner: true, beep: lv === "warn", beepMode: "hold", repeatSec: 60, sound: "", popup: "once", popupDetail: true, showOnGauge: true,
                  unit: spec ? spec.units[0].id : "" }
     }
     // 古い保存データ・足りない項目を補う
     function normalize(r) {
         const out = Object.assign({ enabled: true, level: "warn", conditions: [], holdSec: 0, armedOnly: true,
-                                    message: "", banner: true, beep: false, sound: "", popup: "once", popupDetail: true,
+                                    message: "", banner: true, beep: false, beepMode: "hold", repeatSec: 60, sound: "", popup: "once", popupDetail: true,
                                     showOnGauge: true, unit: "" }, r)
         if (!out.id) out.id = newId()
         out.level = out.level === "caution" ? "caution" : "warn"
@@ -205,6 +213,8 @@ QtObject {
                                                .map(c => Object.assign({ op: "above", value: 0, value2: 0 }, c))
         if (out.conditions.length === 0) out.conditions = makeRule("coolant", out.level).conditions
         if (["off", "once", "live"].indexOf(out.popup) < 0) out.popup = "once"
+        if (["hold", "repeat", "startup"].indexOf(out.beepMode) < 0) out.beepMode = "hold"
+        out.repeatSec = Math.max(5, Math.min(3600, Number(out.repeatSec) || 60))
         out.holdSec = Math.max(0, Math.min(600, Number(out.holdSec) || 0))
         return out
     }
@@ -222,13 +232,15 @@ QtObject {
         rules = (list !== null ? list : migrate()).map(normalize)
         // 版 2: 車両異常(故障コード)のルールを足す(前の版で保存したルールにも、1 回だけ足す)
         if (version < 2) rules = rules.concat(defaultDtcRules().filter(d => !rules.some(r => r.id === d.id)).map(normalize))
+        // 版 3: シートベルト未装着のルールを足す(前の版で保存したルールにも、1 回だけ足す)
+        if (version < 3) rules = rules.concat(defaultSeatbeltRules().filter(d => !rules.some(r => r.id === d.id)).map(normalize))
         loaded = true
-        if (list === null || version < 2) save()
+        if (list === null || version < 3) save()
         ++revision
         resetStates()
     }
     function save() {
-        widgetStore.alertRulesJson = JSON.stringify({ version: 2, rules: rules })
+        widgetStore.alertRulesJson = JSON.stringify({ version: 3, rules: rules })
     }
     function changed() {
         rules = rules.slice()
@@ -246,6 +258,23 @@ QtObject {
             { id: "dtc-past", enabled: true, level: "caution", conditions: [{ source: "dtcPast", op: "on", value: 0, value2: 0 }],
               holdSec: 0, armedOnly: false, message: "過去の車両異常の記録があります", banner: true, beep: false, popup: "once",
               popupDetail: true, showOnGauge: false, unit: "" }
+        ]
+    }
+
+    // シートベルト未装着の既定のルール:
+    //   走行中(速度 10 km/h 以上)に未装着 → 警告。警告音は 1 分ごとに 1 クール(消音は無い。装着すると止まる)
+    //   アプリ開始時に未装着 → 注意。注意音を 1 クールだけ(エンジンの始動を待たない)
+    // メーターには出さない(showOnGauge: false。速度のメーターに帯が出ないように。警告灯パネルは AlertRules.levelForState で見る)
+    function defaultSeatbeltRules() {
+        return [
+            { id: "seatbelt-drive", enabled: true, level: "warn",
+              conditions: [{ source: "seatbelt", op: "off", value: 0, value2: 0 }, { source: "speed", op: "above", value: 10, value2: 0 }],
+              holdSec: 0, armedOnly: true, message: "シートベルトを着用してください", banner: true, beep: true,
+              beepMode: "repeat", repeatSec: 60, popup: "live", popupDetail: false, showOnGauge: false, unit: "" },
+            { id: "seatbelt-start", enabled: true, level: "caution",
+              conditions: [{ source: "seatbelt", op: "off", value: 0, value2: 0 }],
+              holdSec: 0, armedOnly: false, message: "シートベルトが未装着です", banner: true, beep: true,
+              beepMode: "startup", repeatSec: 60, popup: "once", popupDetail: false, showOnGauge: false, unit: "" }
         ]
     }
 
@@ -284,9 +313,10 @@ QtObject {
         // 段階・音を変えたら、今の警告音の登録をやり直す
         const st = states[id]
         if (st && st.active && (patch.level !== undefined || patch.beep !== undefined || patch.message !== undefined
-                                || patch.sound !== undefined)) {
+                                || patch.sound !== undefined || patch.beepMode !== undefined)) {
             WarningAlarm.clear(alarmKey(r))
-            if (r.level === "warn" && r.beep) WarningAlarm.raise(alarmKey(r), r.message, groupOf(r), r.sound)
+            if (r.level === "warn" && holds(r)) WarningAlarm.raise(alarmKey(r), r.message, groupOf(r), r.sound)
+            st.lastShot = Date.now()   // 一定間隔で鳴らすときは、ここから数え直す
         }
         changed()
         refreshGroups()
@@ -402,9 +432,20 @@ QtObject {
         let any = false
         for (const r of rules) {
             let st = states[r.id]
-            if (!st) { st = { active: false, pendingSince: 0, since: 0 }; states[r.id] = st }
+            if (!st) { st = { active: false, pendingSince: 0, since: 0, lastShot: 0, startupChecked: false, startupHit: false }; states[r.id] = st }
             const allowed = r.enabled && released && (!r.armedOnly || can.warningsArmed)
+            // アプリ開始時に鳴らすルール: 条件の値がすべて来て最初に見たときだけ、満たしていれば鳴らす(起動ごとに 1 回)
+            if (r.beepMode === "startup" && !st.startupChecked && allowed
+                    && r.conditions.every(c => readSource(c.source) !== undefined)) {
+                st.startupChecked = true
+                st.startupHit = r.conditions.every(c => conditionMet(c, false))
+            }
             const met = allowed && r.conditions.length > 0 && r.conditions.every(c => conditionMet(c, st.active))
+            if (st.active && met && r.beep && r.beepMode === "repeat" && now - st.lastShot >= r.repeatSec * 1000) {
+                st.lastShot = now
+                shotSound(r)
+            }
+            if (!met) st.startupHit = false
             if (met && !st.active) {
                 if (st.pendingSince === 0) st.pendingSince = now
                 if (now - st.pendingSince >= r.holdSec * 1000) { activate(r, st, now); any = true }
@@ -417,12 +458,21 @@ QtObject {
         refreshGroups()
     }
     function alarmKey(r) { return "alert:" + r.id }
+    // 消音するまで鳴らす(WarningAlarm に登録する)音のルールか。一定間隔・アプリ開始時のルールは 1 クールずつ鳴らすだけ
+    function holds(r) { return r.beep && r.beepMode !== "repeat" && r.beepMode !== "startup" }
+    // 1 クール鳴らす(警告は警告音、注意は注意音。ルール別の音があればそれ)
+    function shotSound(r) {
+        if (r.level === "warn") WarningAlarm.shot(r.sound)
+        else WarningAlarm.caution(r.sound)
+    }
     function activate(r, st, now) {
         st.active = true
         st.since = now
         console.log("[ALERTS] " + r.level + " on: " + r.id + " (" + r.conditions.map(c => c.source + " " + c.op).join(" and ") + ")")
         if (r.beep) {
-            if (r.level === "warn") WarningAlarm.raise(alarmKey(r), r.message, groupOf(r), r.sound)
+            if (r.beepMode === "repeat") { st.lastShot = now; shotSound(r) }
+            else if (r.beepMode === "startup") { if (st.startupHit) { st.startupHit = false; shotSound(r) } }
+            else if (r.level === "warn") WarningAlarm.raise(alarmKey(r), r.message, groupOf(r), r.sound)
             else WarningAlarm.caution(r.sound)
         }
     }
@@ -566,19 +616,30 @@ QtObject {
     // 警告音を出している(出していた)警告。alarming: 警告音つきの警告中 / beeping: まだ消音していない
     function alarmingFor(source) {
         stateRevision
-        for (const r of rulesFor(source)) if (isActive(r.id) && r.level === "warn" && r.beep) return true
+        for (const r of rulesFor(source)) if (isActive(r.id) && r.level === "warn" && holds(r)) return true
         return false
     }
     function beepingFor(source) {
         WarningAlarm.revision
         stateRevision
         for (const r of rulesFor(source))
-            if (isActive(r.id) && r.level === "warn" && r.beep && WarningAlarm.isSounding(alarmKey(r))) return true
+            if (isActive(r.id) && r.level === "warn" && holds(r) && WarningAlarm.isSounding(alarmKey(r))) return true
         return false
     }
     function acknowledgeFor(source) {
         for (const r of rulesFor(source))
-            if (isActive(r.id) && r.level === "warn" && r.beep) WarningAlarm.acknowledge(alarmKey(r))
+            if (isActive(r.id) && r.level === "warn" && holds(r)) WarningAlarm.acknowledge(alarmKey(r))
+    }
+    // その値(状態でも数値でも)を条件に使っているルールのうち、今出ているいちばん高い段階: 2 = 警告 / 1 = 注意 / 0 = なし。
+    // levelFor と違い、メーターに出さないルール(showOnGauge が false)も見る(警告灯パネルのシートベルトなど)
+    function levelForState(source) {
+        stateRevision
+        let lv = 0
+        for (const r of rules) {
+            if (!r.enabled || !isActive(r.id) || !r.conditions.some(c => c.source === source)) continue
+            lv = Math.max(lv, r.level === "warn" ? 2 : 1)
+        }
+        return lv
     }
 
     // ================================================================ 以前の設定(メーターごと)からの移行

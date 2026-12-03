@@ -445,10 +445,10 @@ QtObject {
             },
             {
                 type: "warnLamps", genre: "vehicle", section: "special", name: "警告灯パネル", icon: "mdi:car-wrench",
-                description: "純正の警告灯のように、値ごとの状態(正常・注意・警告)を並べる。ダッシュボード風・注意と警告だけ光る表示もできる。故障コード・チェックランプも出せる",
+                description: "純正の警告灯のように、値ごとの状態(正常・注意・警告)を並べる。ダッシュボード風・注意と警告だけ光る表示もできる。故障コード・チェックランプ・シートベルトも出せる",
                 component: lampsComp, settings: lampsSettings,
                 defaultSize: { w: 4, h: 2 }, minSize: { w: 2, h: 1 }, maxSize: { w: 12, h: 6 },
-                defaultConfig: { items: ["coolant", "oilTemp", "oilPressure", "voltage", "fuel", "dtc", "mil"],
+                defaultConfig: { items: ["coolant", "oilTemp", "oilPressure", "voltage", "fuel", "dtc", "mil", "seatbelt"],
                                  lampStyle: "readable", okStyle: "green", showNames: true, showValues: true, hideNoData: false },
                 dragStart: "hold", mock: true
             },
