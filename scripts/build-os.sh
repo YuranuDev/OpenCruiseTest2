@@ -20,6 +20,10 @@
 #   --update              レイヤーを各ブランチの最新にする(既定は layers.lock に記録した版に固定)
 #   --yes                 質問せず、前の答え(無ければおすすめ)で進む
 #   --accept-licenses     --yes のとき、OpenH264(H.264)のライセンス区分(commercial)を受け入れたことにする
+#   --jobs <数>           並列数を自動計算(メモリから決める)ではなく、この数にする(環境変数 OC_JOBS でも同じ)。
+#                         BB_NUMBER_THREADS と PARALLEL_MAKE(-j)をこの数にする。LLVM・Qt のような重いレシピだけは、
+#                         メモリから決めた値(この数まで)のまま。メモリが足りないと Killed(終了コード 137)で止まる。
+#                         auto.conf は毎回作り直すので、再開(--build)のときも付ける
 #   --no-tui              whiptail(画面のダイアログ)を使わず、文字の質問だけで進める
 #   --allow-fs            作業フォルダのファイルシステムの「種類」(v9fs・9p・NTFS・共有フォルダなど)で弾かない(環境変数 OC_ALLOW_FS=1 でも同じ)。
 #                         chmod・大文字小文字・リンクを実際に試す確認は残るので、それが通らないフォルダでは止まる。
@@ -54,7 +58,7 @@ URL_INTEL="${OC_URL_INTEL:-https://git.yoctoproject.org/meta-intel}"
 
 # ============================================================================ 引数
 WORKDIR="${OPENCRUISE_OS_WORKDIR:-$HOME/opencruise-yocto}"
-MODE=wizard; ASSUME_YES=0; ACCEPT_LICENSES=0; USE_TUI=1; ALLOW_FS="${OC_ALLOW_FS:-0}"; CONFIG_ONLY=0; UPDATE=0; PUBLISH_FLAG=0
+MODE=wizard; ASSUME_YES=0; ACCEPT_LICENSES=0; USE_TUI=1; JOBS="${OC_JOBS:-}"; ALLOW_FS="${OC_ALLOW_FS:-0}"; CONFIG_ONLY=0; UPDATE=0; PUBLISH_FLAG=0
 while [ $# -gt 0 ]; do
     case "$1" in
         --workdir) WORKDIR="${2:-}"; shift 2 ;;
@@ -71,11 +75,13 @@ while [ $# -gt 0 ]; do
         --yes|-y) ASSUME_YES=1; shift ;;
         --accept-licenses) ACCEPT_LICENSES=1; shift ;;
         --no-tui) USE_TUI=0; shift ;;
+        --jobs) JOBS="${2:-}"; shift 2 ;;
         --allow-fs) ALLOW_FS=1; shift ;;
         -h|--help) awk 'NR>1 && /^#/{sub(/^# ?/,""); print; next} NR>1{exit}' "$0"; exit 0 ;;
         *) echo "不明なオプション: $1(--help で使い方)" >&2; exit 2 ;;
     esac
 done
+case "$JOBS" in ""|[1-9]|[1-9][0-9]|[1-9][0-9][0-9]) ;; *) echo "エラー: --jobs には 1〜999 の整数を指定してください(指定: $JOBS)" >&2; exit 2 ;; esac
 [ -n "$WORKDIR" ] || { echo "エラー: --workdir に作業フォルダを指定してください" >&2; exit 2; }
 case "$WORKDIR" in /*) ;; *) WORKDIR="$PWD/$WORKDIR" ;; esac
 WORKDIR="${WORKDIR%/}"
@@ -449,6 +455,10 @@ write_auto() {
     bbt=$((mg / 3)); [ "$bbt" -lt 2 ] && bbt=2; [ "$bbt" -gt "$cpus" ] && bbt="$cpus"
     pm=$((mg * 2 / 3)); [ "$pm" -lt 2 ] && pm=2; [ "$pm" -gt "$cpus" ] && pm="$cpus"
     heavy=$((mg / 4)); [ "$heavy" -lt 2 ] && heavy=2; [ "$heavy" -gt "$pm" ] && heavy="$pm"
+    if [ -n "$JOBS" ]; then   # --jobs: 並列数を指定どおりにする(重いレシピはメモリからの値のまま。ただし指定の数まで)
+        info "並列数: --jobs $JOBS(自動なら BB_NUMBER_THREADS=$bbt・PARALLEL_MAKE=-j $pm。メモリ ${mg}GB / CPU ${cpus} コア。足りないと Killed で止まります)"
+        bbt="$JOBS"; pm="$JOBS"; [ "$heavy" -gt "$JOBS" ] && heavy="$JOBS"
+    fi
     {
         echo "# scripts/build-os.sh がウィザードの答えから作った(実行のたびに作り直される)。"
         echo "# 自分で変えたい設定は local.conf の末尾に書く(local.conf はこのファイルより後に読まれて優先される)。"
