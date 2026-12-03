@@ -409,6 +409,34 @@ SettingsPage {
                         }
                     }
                     SettingsRow {
+                        visible: rule.beep
+                        label: isWarn ? "警告音の種類" : "注意音の種類"
+                        description: "この警告だけで鳴らす音を選びます。「設定どおり」は 設定 > 音 > 効果音 で選んだ" + (isWarn ? "警告音" : "注意音")
+                                     + "です。選ぶと試しに鳴らします。"
+                                     + (isWarn ? "警告が同時にいくつか出ているときは、いちばん新しい警告の音で鳴ります。" : "")
+                                     + "自分の WAV は 設定 > 表示と操作 > USB メモリから取り込み で追加できます"
+                        stacked: true
+                        SettingsChoice {
+                            readonly property string soundCategory: isWarn ? "alert" : "caution"
+                            // 先頭は「設定どおり」(id が空)。続きは設定「効果音」の一覧と同じ(なし・電子音・同梱・ユーザー)
+                            readonly property var options: {
+                                systemSound.revision
+                                const list = [{ id: "", name: "設定どおり" }]
+                                for (const o of systemSound.soundOptions(soundCategory))
+                                    list.push({ id: o.id, name: o.folder === "ユーザー" ? o.name + "(ユーザー)" : o.name })
+                                return list
+                            }
+                            model: options.map(o => o.name)
+                            // 選んでいた音のファイルが無くなっているときは、「設定どおり」を選んだ表示にする(鳴らすのも既定の音)
+                            currentIndex: Math.max(0, options.findIndex(o => o.id === (rule.sound || "")))
+                            onPicked: (i) => {
+                                const id = options[i].id
+                                AlertRules.updateRule(rule.id, { sound: id })
+                                systemSound.preview(soundCategory, id !== "" ? id : systemSound.selectedSound(soundCategory))
+                            }
+                        }
+                    }
+                    SettingsRow {
                         label: "ポップアップ通知"
                         description: "「1 回だけ」: 出たときに通知を出し(8 秒で消えます)、表示中は今の値を更新します。"
                                      + "「出し続ける」: 出ている間は通知を出したままにします。"

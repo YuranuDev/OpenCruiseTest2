@@ -340,12 +340,13 @@ ApplicationWindow {
         Connections {
             target: WarningAlarm
             function onBeep() { systemSound.play("alert") }
-            function onCautionBeep() { systemSound.play("caution") }   // 注意音(注意値を超えたときに 1 回)
+            function onCautionBeep(sound) { systemSound.playCaution(sound) }   // 注意音(注意値を超えたときに 1 回。sound はルール別の音)
         }
         Binding { target: WarningAlarm; property: "interval"; value: systemSound.alertInterval }
         Binding { target: WarningAlarm; property: "continuous"; value: systemSound.alertContinuous }
         // 「ずっと鳴らす」のとき、鳴らしている警告がある間はループ再生する
         Binding { target: systemSound; property: "alertActive"; value: WarningAlarm.soundingCount > 0 }
+        Binding { target: systemSound; property: "alertSound"; value: WarningAlarm.topSound }   // いちばん新しい警告のルール別の音
 
         // グラフ用に、車両データ(メーターと同じ計測値。基本単位)を一定間隔で履歴へ入れる
         // (車両信号は VehicleSignals でまとめた値。ECU と両方にある項目は、設定の選び方で選んだ方。

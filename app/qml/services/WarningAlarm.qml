@@ -3,9 +3,11 @@
 // 音は Main.qml が beep() を受けて systemSound.play("alert") で鳴らす(鳴らす場所は 1 か所だけ)。
 // 複数のウィジェットが同時に警告しても、ビープは 1 つのリズムで鳴り、重ならない。
 //
-//   WarningAlarm.raise(key, title, group)  警告を登録する(key はウィジェットごとに一意。同じ key は 1 件)。
+//   WarningAlarm.raise(key, title, group, sound)  警告を登録する(key はウィジェットごとに一意。同じ key は 1 件)。
 //                                   group は同じ種類のウィジェットの範囲(メーターは "gauge:<計測値>")。
-//                                   同じ範囲に消音中の警告があれば、新しい警告も消音で始める
+//                                   同じ範囲に消音中の警告があれば、新しい警告も消音で始める。
+//                                   sound はその警告だけの音の id(systemSound.soundOptions("alert") の id。空 = 設定どおり)。
+//                                   複数の警告が鳴っているときは、いちばん新しい警告の音で鳴らす(topSound)
 //   WarningAlarm.clear(key)         警告が解除された・ウィジェットが消えた
 //   WarningAlarm.acknowledge(key)   確認した(タップ)。その警告が解除されるまで、その分のビープは止める。
 //                                   同じ範囲(group)の警告もまとめて確認済みにする(操作のリンク)
@@ -39,18 +41,20 @@ QtObject {
     property int soundingCount: 0
     /// 鳴らしている警告の名前(新しい順)
     property var soundingTitles: []
+    /// 鳴らしている警告のうち、いちばん新しいものの音の id(空 = 設定どおり)。Main.qml が systemSound.alertSound へ流す
+    property string topSound: ""
 
     /// key → { title, acked }
     property var entries: ({})
 
     /// ビープを 1 回鳴らす合図(Main.qml が受けて鳴らす)
     signal beep()
-    /// 注意音を 1 回鳴らす合図(Main.qml が受けて鳴らす。続けて来ても SystemSound が間引く)
-    signal cautionBeep()
-    /// メーターが注意値を超えたときに呼ぶ(注意音を 1 回)
-    function caution() { cautionBeep() }
+    /// 注意音を 1 回鳴らす合図(Main.qml が受けて鳴らす。続けて来ても SystemSound が間引く)。sound はその注意だけの音の id(空 = 設定どおり)
+    signal cautionBeep(string sound)
+    /// 注意値を超えたときに呼ぶ(注意音を 1 回)。sound はそのルールだけの音の id(省くと設定どおり)
+    function caution(sound) { cautionBeep(sound || "") }
 
-    function raise(key, title, group) {
+    function raise(key, title, group, sound) {
         if (key === "" || entries[key] !== undefined) return
         const g = group || ""
         // 同じ範囲で消音中の警告があれば、これも消音で始める(片方だけ鳴り続けないように)
@@ -60,7 +64,7 @@ QtObject {
                 if (entries[k].group === g && entries[k].acked) { acked = true; break }
             }
         }
-        entries[key] = { title: title || "", acked: acked, at: Date.now(), group: g }
+        entries[key] = { title: title || "", acked: acked, at: Date.now(), group: g, sound: sound || "" }
         update()
     }
     function clear(key) {
@@ -209,6 +213,7 @@ QtObject {
             return true
         })
         soundingTitles = unique.map(e => e.title)
+        topSound = unique.length > 0 ? (unique[0].sound || "") : ""
         soundingCount = unique.length
         ++revision
     }

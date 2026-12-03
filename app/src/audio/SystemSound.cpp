@@ -372,8 +372,19 @@ QUrl SystemSound::urlFor(const QString &category, const QString &id) const {
     return {};
 }
 
+QString SystemSound::effectiveSound(const QString &category) const {
+    // ルール別の音は警告音・注意音だけ。空なら設定「効果音」で選んだ音
+    if (category == kAlert && !alertSound_.isEmpty()) {
+        return alertSound_;
+    }
+    if (category == kCaution && !cautionSound_.isEmpty()) {
+        return cautionSound_;
+    }
+    return selectedSound(category);
+}
+
 void SystemSound::loadCategory(const QString &category) {
-    const QString id = selectedSound(category);
+    const QString id = effectiveSound(category);
     const bool muted = id == kNone;
     QUrl url = muted ? QUrl() : urlFor(category, id);
     if (!muted && url.isEmpty()) {
@@ -521,7 +532,7 @@ void SystemSound::rebuildSynth(const QString &category) {
     QString &current = caution ? cautionSynthPath_ : synthPath_;
     const QString old = current;
     current = path;
-    if (selectedSound(category) == kSynthId) {
+    if (effectiveSound(category) == kSynthId) {
         loadCategory(category);
     }
     if (!old.isEmpty()) {
@@ -668,6 +679,27 @@ void SystemSound::setAlertActive(bool on) {
     alertActive_ = on;
     updateAlertLoop();
     emit alertActiveChanged();
+}
+
+void SystemSound::setAlertSound(const QString &id) {
+    if (id == alertSound_) {
+        return;
+    }
+    alertSound_ = id;
+    loadCategory(kAlert);   // 鳴らしている途中(ずっと鳴らす)なら、loadCategory が新しい音で鳴らし直す
+    emit alertSoundChanged();
+}
+
+void SystemSound::playCaution(const QString &id) {
+    // play("caution") と同じ間引き。間引くときは音を差し替えない(鳴っている前の注意音を切らないため)
+    if (sinceCaution_.isValid() && sinceCaution_.elapsed() < kCautionMinIntervalMs) {
+        return;
+    }
+    if (id != cautionSound_) {
+        cautionSound_ = id;
+        loadCategory(kCaution);
+    }
+    play(QStringLiteral("caution"));
 }
 
 void SystemSound::updateAlertLoop() {

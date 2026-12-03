@@ -97,6 +97,12 @@ class SystemSound : public QObject {
     Q_PROPERTY(bool alertContinuous READ alertContinuous WRITE setAlertContinuous NOTIFY synthChanged)
     /// 警告が鳴っている(確認されていない警告がある)か。「ずっと鳴らす」のとき、true の間ループ再生する(Main.qml が流し込む)
     Q_PROPERTY(bool alertActive READ alertActive WRITE setAlertActive NOTIFY alertActiveChanged)
+    /**
+     * 今鳴らしている警告の「ルール別の音」の id(空 = 設定「効果音」で選んだ警告音)。警告・注意のルールごとに音を変えられる。
+     * id は soundOptions("alert") の id と同じ("none" / "synth" / "builtin:…" / "user:…")。
+     * 警告音を鳴らす元(WarningAlarm)が、いちばん新しい警告の音を流し込む(Main.qml)。保存はしない(ルール側が持つ)。
+     */
+    Q_PROPERTY(QString alertSound READ alertSound WRITE setAlertSound NOTIFY alertSoundChanged)
 
 public:
     /**
@@ -161,6 +167,15 @@ public:
     void setAlertContinuous(bool on);
     bool alertActive() const { return alertActive_; }
     void setAlertActive(bool on);
+    QString alertSound() const { return alertSound_; }
+    void setAlertSound(const QString &id);
+
+    /**
+     * @brief ルール別の注意音を 1 回鳴らす。play("caution") と同じ間引き・「なし」の扱い。
+     * @param id 鳴らす音の id(soundOptions("caution") の id)。空なら設定「効果音」で選んだ注意音。
+     *           ルールごとに音が違っても、続けて呼ばれたときに前の音を切らないよう、間引くときは音を差し替えない
+     */
+    Q_INVOKABLE void playCaution(const QString &id);
 
     /** @brief フォルダを読み直す(ユーザーフォルダへ WAV を足したとき)。 */
     Q_INVOKABLE void rescan();
@@ -175,6 +190,7 @@ signals:
     /** @brief 合成音の設定・繰り返す間隔が変わったとき。 */
     void synthChanged();
     void alertActiveChanged();
+    void alertSoundChanged();
 
 protected:
     /** @brief パネルへの触れ/離れを監視し、触れた瞬間に 1 回だけ操作音を鳴らす。常に false(イベントは消費しない)。 */
@@ -193,8 +209,10 @@ private:
     SoundEffect *effectOf(const QString &category);
     bool &pendingOf(const QString &category);
     bool &mutedOf(const QString &category);
-    /** @brief カテゴリの選択に従って再生器へ音を読み込む(「なし」なら空にする)。 */
+    /** @brief カテゴリの選択に従って再生器へ音を読み込む(「なし」なら空にする)。ルール別の音があれば、そちらを読み込む。 */
     void loadCategory(const QString &category);
+    /** @brief カテゴリで今鳴らす音の id。ルール別の音(alertSound_ / cautionSound_)があればそれ、無ければ設定で選んだ音。 */
+    QString effectiveSound(const QString &category) const;
     /** @brief id を再生する URL にする。見つからなければ空(既定の音だけはリソースの音を返す)。 */
     QUrl urlFor(const QString &category, const QString &id) const;
     /** @brief 保存した合成音の設定を読む(無い項目は既定値)。 */
@@ -245,6 +263,8 @@ private:
     bool alertContinuous_ = false;
     bool alertActive_ = false;
     bool alertLooping_ = false; ///< 「ずっと鳴らす」でループ再生している
+    QString alertSound_;        ///< 今の警告のルール別の音の id(空 = 設定どおり)
+    QString cautionSound_;      ///< 前に鳴らした注意音のルール別の音の id(空 = 設定どおり)
     int synthSerial_ = 0;   ///< 作り直すたびに増やす(同じファイル名だと再生器が読み直さないため、名前を変える)
     QString synthPath_;     ///< 今の合成音(警告音)の WAV
     QVariantMap cautionSynth_;  ///< 注意音の合成音の設定

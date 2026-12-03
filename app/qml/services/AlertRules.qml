@@ -9,6 +9,9 @@
 //     message      見出し(通知の見出し・メーターの帯のメッセージ)
 //     banner       メーターの帯にメッセージを出すか(false なら色・アイコンだけ)
 //     beep         警告: 消音するまで警告音を鳴らす / 注意: なったときに注意音を 1 回
+//     sound        beep のときの音(このルールだけの音)。空 = 設定 > 音 > 効果音で選んだ警告音(注意音)。
+//                  id は systemSound.soundOptions("alert" / "caution") の id("none" / "synth" / "builtin:…" / "user:…")。
+//                  警告が同時に複数出ているときは、いちばん新しい警告の音で鳴る(WarningAlarm.topSound)
 //     popup        "off" / "once"(8 秒) / "live"(出し続ける)。popupDetail: 通知に条件の値も入れる
 //     showOnGauge  同じ計測値のメーターに、範囲(目盛りの帯)と状態(色・点滅・帯のメッセージ)を出す
 //     unit         画面での単位(数値の条件。計測値の単位の id。保存する値は基本単位のまま) }
@@ -188,13 +191,13 @@ QtObject {
         return { id: newId(), enabled: true, level: lv, conditions: [cond], holdSec: 0, armedOnly: true,
                  message: (spec && lv === "warn" && spec.warnMessage) ? spec.warnMessage
                           : sourceTitle(src) + (lv === "warn" ? "の警告" : "に注意"),
-                 banner: true, beep: lv === "warn", popup: "once", popupDetail: true, showOnGauge: true,
+                 banner: true, beep: lv === "warn", sound: "", popup: "once", popupDetail: true, showOnGauge: true,
                  unit: spec ? spec.units[0].id : "" }
     }
     // 古い保存データ・足りない項目を補う
     function normalize(r) {
         const out = Object.assign({ enabled: true, level: "warn", conditions: [], holdSec: 0, armedOnly: true,
-                                    message: "", banner: true, beep: false, popup: "once", popupDetail: true,
+                                    message: "", banner: true, beep: false, sound: "", popup: "once", popupDetail: true,
                                     showOnGauge: true, unit: "" }, r)
         if (!out.id) out.id = newId()
         out.level = out.level === "caution" ? "caution" : "warn"
@@ -272,13 +275,18 @@ QtObject {
         return r
     }
     function updateRule(id, patch) {
+        // 警告 ⇄ 注意に変えたら、ルール別の音は選び直し(警告音と注意音は別のフォルダの音のため)
+        const cur = find(id)
+        if (cur && patch.level !== undefined && patch.level !== cur.level && patch.sound === undefined)
+            patch = Object.assign({}, patch, { sound: "" })
         const r = replaceRule(id, (x) => Object.assign(x, patch))
         if (!r) return
         // 段階・音を変えたら、今の警告音の登録をやり直す
         const st = states[id]
-        if (st && st.active && (patch.level !== undefined || patch.beep !== undefined || patch.message !== undefined)) {
+        if (st && st.active && (patch.level !== undefined || patch.beep !== undefined || patch.message !== undefined
+                                || patch.sound !== undefined)) {
             WarningAlarm.clear(alarmKey(r))
-            if (r.level === "warn" && r.beep) WarningAlarm.raise(alarmKey(r), r.message, groupOf(r))
+            if (r.level === "warn" && r.beep) WarningAlarm.raise(alarmKey(r), r.message, groupOf(r), r.sound)
         }
         changed()
         refreshGroups()
@@ -414,8 +422,8 @@ QtObject {
         st.since = now
         console.log("[ALERTS] " + r.level + " on: " + r.id + " (" + r.conditions.map(c => c.source + " " + c.op).join(" and ") + ")")
         if (r.beep) {
-            if (r.level === "warn") WarningAlarm.raise(alarmKey(r), r.message, groupOf(r))
-            else WarningAlarm.caution()
+            if (r.level === "warn") WarningAlarm.raise(alarmKey(r), r.message, groupOf(r), r.sound)
+            else WarningAlarm.caution(r.sound)
         }
     }
     function deactivate(r, st) {
