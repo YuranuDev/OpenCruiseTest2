@@ -340,6 +340,7 @@ ApplicationWindow {
         Connections {
             target: WarningAlarm
             function onBeep() { systemSound.play("alert") }
+            function onAlertShot(sound) { systemSound.playAlertOnce(sound) }   // 警告音を 1 クール(一定間隔・アプリ開始時のルール。sound はルール別の音)
             function onCautionBeep(sound) { systemSound.playCaution(sound) }   // 注意音(注意値を超えたときに 1 回。sound はルール別の音)
         }
         Binding { target: WarningAlarm; property: "interval"; value: systemSound.alertInterval }
