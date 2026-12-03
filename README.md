@@ -249,6 +249,7 @@ cmake ... -DOPENCRUISE_ENABLE_AASDK=OFF \
 | **phonestatus/** | `PhoneStatusWidget` | バッテリー残量（実データ）、電波強度（モック） |
 | **phonenotice/phonecall/** | `PhoneNoticeWidget`, `PhoneCallWidget` | スマホ通知・通話表示（モック） |
 | **nowplaying/** | `NowPlayingWidget` | 再生中の曲情報 |
+| **pcstats/** | `PcStatsWidget` | 本機の CPU・GPU・メモリの使用率・温度・周波数(`systemStats` から取得) |
 | **navigation/** | `NavigationWidget` | ルート・目的地経路図 |
 
 新しいウィジェットの追加手順：① `widgets/<名前>/` フォルダを作り、`WidgetBase` を継承した QML を置く → ② 設定が必要なら `WidgetSettingsBase` の子を作る → ③ `WidgetRegistry.qml` に登録 → ④ `CMakeLists.txt` の `QML_FILES` に追加。

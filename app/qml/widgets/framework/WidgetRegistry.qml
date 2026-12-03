@@ -33,7 +33,8 @@ QtObject {
         { id: "clock",        name: "時計・あいさつ",     icon: "schedule" },
         { id: "vehicle",      name: "車両",               icon: "directions_car" },
         { id: "androidauto",  name: "Android Auto連携",   icon: "smartphone" },
-        { id: "notification", name: "通知連携",           icon: "notifications" }
+        { id: "notification", name: "通知連携",           icon: "notifications" },
+        { id: "system",       name: "システム",           icon: "memory" }
     ]
 
     // ---- 本体と設定画面 ----
@@ -94,6 +95,8 @@ QtObject {
     property Component lampsSettings: Component { LampPanelSettings {} }
     property Component gearComp: Component { GearWidget {} }          // ギア表示
     property Component gearSettings: Component { GearSettings {} }
+    property Component pcStatsComp: Component { PcStatsWidget {} }    // PC 統計(CPU・GPU・メモリ)
+    property Component pcStatsSettings: Component { PcStatsSettings {} }
 
     // ---- メーター(GaugeWidget)で測れる値の定義。種類ごとの defaultConfig の metric で選ぶ ----
     //   title / icon     既定の見出しとアイコン
@@ -410,6 +413,14 @@ QtObject {
             dragStart: "hold", mock: true
         },
         {
+            type: "pcStats", genre: "system", name: "PC 統計", icon: "memory",
+            description: "本機の CPU・GPU・メモリの使用率、温度、周波数",
+            component: pcStatsComp, settings: pcStatsSettings,
+            defaultSize: { w: 4, h: 3 }, minSize: { w: 2, h: 1 }, maxSize: { w: 8, h: 6 },
+            defaultConfig: { items: ["cpu", "gpu", "mem"], showBars: true },
+            dragStart: "hold", mock: false
+        },
+        {
             type: "graph", genre: "vehicle", name: "グラフ", icon: "show_chart", hidden: true,
             description: "計測値の直近の変化を折れ線グラフで表示",
             component: graphComp, settings: graphSettings,
@@ -615,6 +626,22 @@ QtObject {
         if (def.settings === gaugeSettings) return gaugeOwnKeys.indexOf(key) < 0
         if (def.settings === graphSettings) return graphOwnKeys.indexOf(key) < 0
         return true
+    }
+
+    // ---- PC 統計ウィジェット(PcStatsWidget)で表示できる項目。id は保存されるので、決めたら変えない ----
+    readonly property var pcStatMetrics: [
+        { id: "cpu",     title: "CPU 使用率",   icon: "mdi:cpu-64-bit" },
+        { id: "cpuTemp", title: "CPU 温度",     icon: "mdi:thermometer" },
+        { id: "cpuFreq", title: "CPU 周波数",   icon: "mdi:speedometer" },
+        { id: "gpu",     title: "GPU 使用率",   icon: "mdi:expansion-card" },
+        { id: "gpuTemp", title: "GPU 温度",     icon: "mdi:thermometer" },
+        { id: "gpuFreq", title: "GPU 周波数",   icon: "mdi:speedometer" },
+        { id: "mem",     title: "メモリ使用率", icon: "mdi:memory" },
+        { id: "memUsed", title: "メモリ使用量", icon: "mdi:memory" }
+    ]
+    function pcStatMeta(id) {
+        for (let i = 0; i < pcStatMetrics.length; ++i) if (pcStatMetrics[i].id === id) return pcStatMetrics[i]
+        return { id: id, title: id, icon: "help" }
     }
 
     function find(type) {

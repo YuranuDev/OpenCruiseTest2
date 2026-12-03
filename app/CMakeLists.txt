@@ -179,6 +179,8 @@ qt_add_qml_module(opencruise
         qml/widgets/clock/ClockSettings.qml
         qml/widgets/greeting/GreetingWidget.qml
         qml/widgets/greeting/GreetingSettings.qml
+        qml/widgets/pcstats/PcStatsWidget.qml
+        qml/widgets/pcstats/PcStatsSettings.qml
         qml/widgets/gauge/GaugeWidget.qml
         qml/widgets/gauge/GaugeSettings.qml
         qml/widgets/gauge/GaugeAltView.qml
