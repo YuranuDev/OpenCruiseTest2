@@ -177,6 +177,14 @@ public:
      */
     Q_INVOKABLE void playCaution(const QString &id);
 
+    /**
+     * @brief ルール別の警告音を 1 回(1 クール)だけ鳴らす。「一定間隔で鳴らす」「アプリ開始時に鳴らす」ルール用。
+     * 消音するまで鳴らし続ける警告(alertActive)とは別で、「ずっと鳴らす」で鳴らしている間は何もしない(そちらに任せる)。
+     * @param id 鳴らす音の id(soundOptions("alert") の id)。空なら設定「効果音」で選んだ警告音。
+     *           鳴らした後の警告音は、次に消音まで鳴らす警告が来たときに、その警告の音へ戻す
+     */
+    Q_INVOKABLE void playAlertOnce(const QString &id);
+
     /** @brief フォルダを読み直す(ユーザーフォルダへ WAV を足したとき)。 */
     Q_INVOKABLE void rescan();
 
@@ -264,6 +272,8 @@ private:
     bool alertActive_ = false;
     bool alertLooping_ = false; ///< 「ずっと鳴らす」でループ再生している
     QString alertSound_;        ///< 今の警告のルール別の音の id(空 = 設定どおり)
+    bool alertShotActive_ = false; ///< playAlertOnce の音を読み込んでいる(次に消音まで鳴らす警告が来たら alertSound_ へ戻す)
+    QString alertShotSound_;    ///< playAlertOnce で鳴らした音の id(空 = 設定どおり)
     QString cautionSound_;      ///< 前に鳴らした注意音のルール別の音の id(空 = 設定どおり)
     int synthSerial_ = 0;   ///< 作り直すたびに増やす(同じファイル名だと再生器が読み直さないため、名前を変える)
     QString synthPath_;     ///< 今の合成音(警告音)の WAV

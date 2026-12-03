@@ -1,6 +1,6 @@
 // 警告灯パネル(LampPanelWidget)の設定。
 //   表示: 表示方法(見やすさ優先 / ダッシュボード風)・正常のとき(緑で光る / 暗く / 出さない)・名前・数値・データなしを隠す
-//   並べる値: MetricListEditor(計測値と「故障コード」「チェックランプ」。データが来ている値を全部入れる・全部入れる・全部外す)
+//   並べる値: MetricListEditor(計測値と「故障コード」「チェックランプ」「シートベルト」。データが来ている値を全部入れる・全部入れる・全部外す)
 // 注意・警告になる値は 設定 > 車両 > 警告・注意 のルールで決める(ここでは変えない)
 import QtQuick
 import OpenCruise
@@ -43,7 +43,7 @@ WidgetSettingsBase {
         }
         SettingsRow {
             label: "数値を表示"
-            description: "故障コードは件数、チェックランプは点灯・消灯を出します"
+            description: "故障コードは件数、チェックランプは点灯・消灯、シートベルトは装着・未装着を出します"
             SettingsSwitch {
                 checked: root.config.showValues !== false
                 onToggled: (v) => root.edit("showValues", v)
@@ -73,7 +73,8 @@ WidgetSettingsBase {
                 maxCount: 60
                 bulk: true
                 extras: [{ id: "dtc", title: "故障コード", icon: "mdi:car-wrench" },
-                         { id: "mil", title: "チェックランプ", icon: "mdi:engine-outline" }]
+                         { id: "mil", title: "チェックランプ", icon: "mdi:engine-outline" },
+                         { id: "seatbelt", title: "シートベルト", icon: "mdi:seatbelt" }]
                 onChangedItems: (list) => root.edit("items", list)
             }
         }

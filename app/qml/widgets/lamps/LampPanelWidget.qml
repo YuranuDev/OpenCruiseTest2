@@ -1,7 +1,8 @@
 // 警告灯パネル: 純正の警告灯のように、値ごとの状態を並べる。状態は 設定 > 車両 > 警告・注意 のルール(AlertRules)の判定そのまま
 // (2 = 警告: 赤で点滅 / 1 = 注意: 黄 / 0 = 正常 / データなし: 灰色)。
 // config:
-//   items       並べるもの: 計測値の id と、"dtc"(故障コード。現在のもの = 警告、過去の記録だけ = 注意)・"mil"(チェックランプ)
+//   items       並べるもの: 計測値の id と、"dtc"(故障コード。現在のもの = 警告、過去の記録だけ = 注意)・"mil"(チェックランプ)・
+//               "seatbelt"(シートベルト。未装着は注意(黄)。未装着のルールが出ているときはその段階(警告 = 赤で点滅))
 //   lampStyle   "readable"(見やすさ優先: 枠・名前・数値) / "dash"(ダッシュボード風: 暗い面に記号だけが光る)
 //   okStyle     正常のとき: "green"(緑で光る) / "quiet"(暗く表示) / "hidden"(出さない。注意・警告のものだけ並ぶ)
 //   showNames   名前を出すか / showValues 数値を出すか(故障コードは件数、チェックランプは点灯・消灯)
@@ -14,7 +15,7 @@ WidgetBase {
     id: root
 
     readonly property var items: (Array.isArray(config.items) ? config.items : [])
-                                 .filter(k => k === "dtc" || k === "mil" || !!WidgetRegistry.gaugeSpecs[k])
+                                 .filter(k => k === "dtc" || k === "mil" || k === "seatbelt" || !!WidgetRegistry.gaugeSpecs[k])
     readonly property bool dash: config.lampStyle === "dash"
     readonly property string okStyle: ["green", "quiet", "hidden"].indexOf(config.okStyle) >= 0 ? config.okStyle : "green"
     readonly property bool showValues: config.showValues !== false
@@ -26,18 +27,20 @@ WidgetBase {
     // ---- 状態 ----
     function hasOf(k) {
         if (k === "dtc" || k === "mil") return ecu.available
+        if (k === "seatbelt") return can.dataAvailable
         return WidgetRegistry.metricHas(k)
     }
     function levelOf(k) {
         if (!hasOf(k)) return 0
         if (k === "dtc") return ecu.currentDtcCount > 0 ? 2 : (ecu.pastDtcCount > 0 ? 1 : 0)
         if (k === "mil") return ecu.milOn ? 2 : 0
+        if (k === "seatbelt") { AlertRules.stateRevision; return can.seatbeltFastened ? 0 : Math.max(1, AlertRules.levelForState("seatbelt")) }
         AlertRules.stateRevision
         return AlertRules.levelFor(k)
     }
     // 出すもの。値が来るたびに並びを作り直すと点滅などが途切れるので、並びが変わったときだけ入れ替える
     readonly property string shownKey: {
-        ecu.revision; ecu.currentDtcCount; ecu.pastDtcCount; ecu.milOn; AlertRules.stateRevision; can.dataAvailable
+        ecu.revision; ecu.currentDtcCount; ecu.pastDtcCount; ecu.milOn; AlertRules.stateRevision; can.dataAvailable; can.seatbeltFastened
         return items.filter(k => (!hideNoData || hasOf(k)) && (okStyle !== "hidden" || levelOf(k) > 0)).join(",")
     }
     property var shown: []
@@ -108,20 +111,22 @@ WidgetBase {
                 required property string modelData
                 readonly property bool isDtc: modelData === "dtc"
                 readonly property bool isMil: modelData === "mil"
-                readonly property var spec: isDtc || isMil ? null : WidgetRegistry.gaugeSpecs[modelData]
+                readonly property bool isBelt: modelData === "seatbelt"
+                readonly property var spec: isDtc || isMil || isBelt ? null : WidgetRegistry.gaugeSpecs[modelData]
                 readonly property var def: spec ? WidgetRegistry.metricDefaults(modelData) : null
                 readonly property bool has: root.hasOf(modelData)
-                readonly property int level: { root.shownKey; ecu.revision; return root.levelOf(modelData) }
+                readonly property int level: { root.shownKey; ecu.revision; can.seatbeltFastened; return root.levelOf(modelData) }
                 // 光っているか(正常の「暗く表示」は光らせない)
                 readonly property bool lit: has && (level > 0 || root.okStyle === "green")
                 readonly property color col: level === 2 ? Theme.error : level === 1 ? Theme.warn : Theme.ok
                 readonly property color fg: lit ? col : Theme.mix(Theme.panel, Theme.textSecondary, has ? 0.55 : 0.3)
-                readonly property string title: isDtc ? "故障コード" : isMil ? "チェックランプ" : spec.title
-                readonly property string icon: isDtc ? "mdi:car-wrench" : isMil ? "mdi:engine-outline" : spec.icon
+                readonly property string title: isDtc ? "故障コード" : isMil ? "チェックランプ" : isBelt ? "シートベルト" : spec.title
+                readonly property string icon: isDtc ? "mdi:car-wrench" : isMil ? "mdi:engine-outline" : isBelt ? "mdi:seatbelt" : spec.icon
                 readonly property string valueText: {
                     if (!has) return "--"
                     if (isDtc) return ecu.currentDtcCount > 0 ? ecu.currentDtcCount + " 件" : (ecu.pastDtcCount > 0 ? "過去 " + ecu.pastDtcCount : "なし")
                     if (isMil) return ecu.milOn ? "点灯" : "消灯"
+                    if (isBelt) return can.seatbeltFastened ? "装着" : "未装着"
                     ecu.revision
                     const u = def.unit || spec.units[0]
                     const v = WidgetRegistry.metricValue(modelData) * u.scale + (u.offset || 0)

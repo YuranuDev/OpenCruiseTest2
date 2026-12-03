@@ -139,6 +139,16 @@ SettingsPage {
             }
         }
 
+        SettingsRow {
+            label: "モックのシートベルト"
+            description: "オンで装着、オフで未装着として扱います(実機の入力ができるまでの代わり)。警告・注意の「シートベルト」の条件と、警告灯パネルに使います。"
+                         + "アプリ開始時の警告を試すときは、オフにしてからアプリを起動し直してください(設定は保存されます)"
+            SettingsSwitch {
+                checked: can.seatbeltFastened
+                onToggled: (value) => can.seatbeltFastened = value
+            }
+        }
+
         SettingsInfoRow {
             label: "連動中の表示"
             value: can.mockHeadlightsOn ? "夜テーマ ・ Android Auto 夜" : "昼テーマ ・ Android Auto 昼"

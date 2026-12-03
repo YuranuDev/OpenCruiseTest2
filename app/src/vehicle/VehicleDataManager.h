@@ -100,6 +100,9 @@ class VehicleDataManager : public QObject {
     Q_PROPERTY(bool mockGauges READ mockGauges WRITE setMockGauges NOTIFY dataAvailableChanged)
     /// 昼夜判定に使うモックのヘッドライト状態。ON なら夜テーマ
     Q_PROPERTY(bool mockHeadlightsOn READ mockHeadlightsOn WRITE setMockHeadlightsOn NOTIFY mockHeadlightsChanged)
+    /// 運転席のシートベルトを装着しているか。今は実機の入力が無いので、モックの値(設定 > 車両 > ダミーデータで切り替え。保存される)。
+    /// 実機の入力(ESP32 など)ができたら、setSeatbeltFastened で流し込む。データが無い(dataAvailable が false)ときは警告に使わない
+    Q_PROPERTY(bool seatbeltFastened READ seatbeltFastened WRITE setSeatbeltFastened NOTIFY seatbeltChanged)
     /// エンジンが始動しているとみなすか
     Q_PROPERTY(bool engineRunning READ engineRunning NOTIFY engineStateChanged)
     /// メーターの警告を有効にするか(始動とみなして少し経ってから true。一度 true になったらそのまま)
@@ -172,6 +175,8 @@ public:
     void setMockGauges(bool enabled);
     bool mockHeadlightsOn() const { return headlightState_ == HeadlightState::ON; }
     void setMockHeadlightsOn(bool enabled);
+    bool seatbeltFastened() const { return seatbeltFastened_; }
+    void setSeatbeltFastened(bool fastened);
     bool engineRunning() const { return engineRunning_; }
     /** @brief 警告を有効にするか。データが無いときは出さない。 */
     bool warningsArmed() const { return warningsArmed_ && dataAvailable(); }
@@ -209,6 +214,9 @@ signals:
 
     /** @brief モックのヘッドライト状態が変わったとき。 */
     void mockHeadlightsChanged();
+
+    /** @brief シートベルトの装着状態が変わったとき。 */
+    void seatbeltChanged();
 
 private:
     /// 運転者の行動(走行パターンの 1 区間)
@@ -333,6 +341,7 @@ private:
     double rpmVel_ = 0.0;        ///< 回転数の変わる速さ [rpm/s](フライホイールの慣性)
 
     // ---- モックの設定 ----
+    bool seatbeltFastened_ = true; ///< シートベルトを装着しているか(実機の入力ができるまではモックの値)
     bool mockGauges_ = true;     ///< メーター・グラフにダミーデータを使う
     Transmission transmission_ = Transmission::At;
     DriveStyle style_ = DriveStyle::Normal;

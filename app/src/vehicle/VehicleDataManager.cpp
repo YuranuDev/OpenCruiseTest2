@@ -97,6 +97,7 @@ VehicleDataManager::VehicleDataManager(QObject *parent)
                                                                                           : Transmission::At;
         style_ = static_cast<DriveStyle>(std::clamp(store.value(QStringLiteral("mock/driveStyle"), 1).toInt(), 0, 2));
         mockGauges_ = store.value(QStringLiteral("mock/gaugeData"), true).toBool();
+        seatbeltFastened_ = store.value(QStringLiteral("mock/seatbeltFastened"), true).toBool();
         headlightState_ = store.value(QStringLiteral("mock/headlightsOn"), false).toBool()
                               ? HeadlightState::ON
                               : HeadlightState::OFF;
@@ -163,6 +164,14 @@ void VehicleDataManager::setMockHeadlightsOn(bool enabled) {
     setHeadlightState(next);
     openStore().setValue(QStringLiteral("mock/headlightsOn"), enabled);
     emit mockHeadlightsChanged();
+}
+
+void VehicleDataManager::setSeatbeltFastened(bool fastened) {
+    if (fastened == seatbeltFastened_) return;
+    seatbeltFastened_ = fastened;
+    openStore().setValue(QStringLiteral("mock/seatbeltFastened"), fastened);
+    qInfo() << "[vehicle] seatbelt:" << (fastened ? "fastened" : "unfastened");
+    emit seatbeltChanged();
 }
 
 void VehicleDataManager::setMockDriveStyle(int value) {
