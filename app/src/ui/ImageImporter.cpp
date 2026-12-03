@@ -1,6 +1,6 @@
 /**
  * @file ImageImporter.cpp
- * @brief USB メモリなどの画像を、背景・飾りのフォルダへコピーする処理の実装。
+ * @brief USB メモリなどの画像・効果音を、背景・飾り・効果音のフォルダへコピーする処理の実装。
  */
 #include "ImageImporter.h"
 
@@ -11,6 +11,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QImageReader>
+#include <QMap>
 #include <QMetaObject>
 #include <QSize>
 #include <QStorageInfo>
@@ -18,6 +19,7 @@
 
 #include <unistd.h>
 
+#include <tuple>
 #include <utility>
 
 namespace opencruise {
@@ -26,21 +28,82 @@ namespace {
 
 const QString kBackground = QStringLiteral("background");
 const QString kDecoration = QStringLiteral("decoration");
+const QString kImageType = QStringLiteral("image");
+const QString kSoundType = QStringLiteral("sound");
+const QStringList kSoundKinds = {QStringLiteral("click"), QStringLiteral("start"), QStringLiteral("alert"), QStringLiteral("caution")};
 
 bool isImageName(const QString &name) {
     static const QStringList ext = {QStringLiteral("png"), QStringLiteral("jpg"), QStringLiteral("jpeg"),
                                     QStringLiteral("webp"), QStringLiteral("gif")};
     return ext.contains(QFileInfo(name).suffix().toLower());
 }
+bool isSoundName(const QString &name) {
+    const QString e = QFileInfo(name).suffix().toLower();
+    return e == QLatin1String("wav") || e == QLatin1String("mp3");
+}
+bool isSoundKind(const QString &kind) {
+    return kSoundKinds.contains(kind);
+}
 
-// フォルダ名(デバイスの下の階層)から行き先の候補を決める。どちらでもなければ空
-QString suggestedKind(const QStringList &folders) {
+// フォルダ名(デバイスの下の階層)から取り込み先の候補を決める。どれでもなければ空
+//   画像: backgrounds / decorations(単数形も)、効果音: click / start / alert / caution
+QString suggestedKind(const QStringList &folders, bool sound) {
     for (const QString &f : folders) {
         const QString p = f.toLower();
-        if (p == QLatin1String("backgrounds") || p == QLatin1String("background")) return kBackground;
-        if (p == QLatin1String("decorations") || p == QLatin1String("decoration")) return kDecoration;
+        if (sound) {
+            if (isSoundKind(p)) return p;
+        } else {
+            if (p == QLatin1String("backgrounds") || p == QLatin1String("background")) return kBackground;
+            if (p == QLatin1String("decorations") || p == QLatin1String("decoration")) return kDecoration;
+        }
     }
     return QString();
+}
+
+// WAV か(AlsaSoundEffect が読める形か)をヘッダで確かめる: RIFF/WAVE、fmt が PCM か浮動小数点、data が空でない
+bool validWav(const QString &path) {
+    QFile f(path);
+    if (!f.open(QIODevice::ReadOnly)) return false;
+    const QByteArray head = f.read(12);
+    if (head.size() < 12 || !head.startsWith("RIFF") || head.mid(8, 4) != "WAVE") return false;
+    const auto u16 = [](const QByteArray &b, int o) { return quint16(quint8(b[o])) | quint16(quint8(b[o + 1])) << 8; };
+    const auto u32 = [](const QByteArray &b, int o) {
+        return quint32(quint8(b[o])) | quint32(quint8(b[o + 1])) << 8 | quint32(quint8(b[o + 2])) << 16 | quint32(quint8(b[o + 3])) << 24;
+    };
+    bool fmtOk = false;
+    for (int i = 0; i < 64; ++i) {   // チャンクをたどる(LIST などの付属情報を飛ばして data を探す)
+        const QByteArray ch = f.read(8);
+        if (ch.size() < 8) return false;
+        const quint32 size = u32(ch, 4);
+        if (ch.left(4) == "fmt ") {
+            const QByteArray body = f.read(qMin<qint64>(size, 40));
+            if (body.size() < 16) return false;
+            int format = u16(body, 0);
+            const int channels = u16(body, 2);
+            const quint32 rate = u32(body, 4);
+            if (format == 0xFFFE && body.size() >= 26) format = u16(body, 24);   // WAVE_FORMAT_EXTENSIBLE
+            fmtOk = channels > 0 && rate > 0 && (format == 1 || format == 3);
+            if (!fmtOk) return false;
+            if (!f.seek(f.pos() + (qint64(size) - body.size()) + (size & 1))) return false;
+        } else if (ch.left(4) == "data") {
+            return fmtOk && size > 0;
+        } else if (!f.seek(f.pos() + qint64(size) + (size & 1))) {
+            return false;
+        }
+    }
+    return false;
+}
+
+// MP3 か(ID3 タグか、フレームの同期ビットがある)を、先頭だけ見て確かめる
+bool validMp3(const QString &path) {
+    QFile f(path);
+    if (!f.open(QIODevice::ReadOnly)) return false;
+    const QByteArray head = f.read(8192);
+    if (head.startsWith("ID3")) return true;
+    for (int i = 0; i + 1 < head.size(); ++i) {
+        if (quint8(head[i]) == 0xFF && (quint8(head[i + 1]) & 0xE0) == 0xE0) return true;
+    }
+    return false;
 }
 
 // Windows が USB メモリに作る管理用のフォルダなどは探さない
@@ -80,7 +143,8 @@ void scanDir(const QDir &dir, const QString &device, const QStringList &folders,
                 scanDir(QDir(fi.absoluteFilePath()), device, folders + QStringList{fi.fileName()}, depth + 1, st, cancel);
             continue;
         }
-        if (!isImageName(fi.fileName()) || fi.size() <= 0 || fi.size() > ImageImporter::kMaxFileBytes) continue;
+        const bool sound = isSoundName(fi.fileName());
+        if ((!sound && !isImageName(fi.fileName())) || fi.size() <= 0 || fi.size() > ImageImporter::kMaxFileBytes) continue;
         if (st.list->size() >= ImageImporter::kMaxCandidates) {
             ++*st.omitted;
             continue;
@@ -90,7 +154,8 @@ void scanDir(const QDir &dir, const QString &device, const QStringList &folders,
                                     {QStringLiteral("device"), device},
                                     {QStringLiteral("folder"), folders.join(QLatin1Char('/'))},
                                     {QStringLiteral("size"), fi.size()},
-                                    {QStringLiteral("suggested"), suggestedKind(folders)}});
+                                    {QStringLiteral("type"), sound ? kSoundType : kImageType},
+                                    {QStringLiteral("suggested"), suggestedKind(folders, sound)}});
     }
 }
 
@@ -137,15 +202,16 @@ QString copyFile(const QString &src, const QString &dest, const QString &tmp, co
 }
 
 struct ImportResult {
-    int bg = 0, deco = 0, same = 0, skipped = 0, failed = 0;
+    QMap<QString, int> done;   // 取り込み先(kind)ごとにコピーした数
+    int same = 0, skipped = 0, failed = 0;
     QString fatal;       // 取り込み自体をやめた理由(空き容量不足など)
     QStringList logs;    // ログはメインスレッドで出す
 };
 
 } // namespace
 
-ImageImporter::ImageImporter(const QString &backgroundDir, const QString &decorationDir, QObject *parent)
-    : QObject(parent), backgroundDir_(backgroundDir), decorationDir_(decorationDir) {
+ImageImporter::ImageImporter(const QString &backgroundDir, const QString &decorationDir, const QString &soundDir, QObject *parent)
+    : QObject(parent), backgroundDir_(backgroundDir), decorationDir_(decorationDir), soundDir_(soundDir) {
     // UpdateManager と同じ場所(USB メモリは opencruise-usb-mount が読み取り専用でつなぐ)
     usbDir_ = qEnvironmentVariable("OPENCRUISE_USB_DIR", QStringLiteral("/run/opencruise-usb"));
     cleanStaleParts();
@@ -173,7 +239,9 @@ ImageImporter::~ImageImporter() {
 
 void ImageImporter::cleanStaleParts() const {
     // 再起動・電源断などで残った一時ファイルを消す
-    for (const QString &d : {backgroundDir_, decorationDir_}) {
+    QStringList dirs = {backgroundDir_, decorationDir_};
+    for (const QString &k : kSoundKinds) dirs << soundDir_ + QLatin1Char('/') + k;
+    for (const QString &d : std::as_const(dirs)) {
         const QDir dir(d);
         for (const QString &f : dir.entryList({QStringLiteral(".oc-import-*.part")}, QDir::Files | QDir::Hidden))
             QFile::remove(dir.filePath(f));
@@ -223,15 +291,15 @@ void ImageImporter::rescan() {
 
 void ImageImporter::importFiles(const QStringList &paths, const QString &kind) {
     if (scanning_ || importing_) return;
-    if (kind != kBackground && kind != kDecoration && kind != QLatin1String("auto")) return;
+    if (kind != kBackground && kind != kDecoration && !isSoundKind(kind) && kind != QLatin1String("auto")) return;
     if (paths.isEmpty()) {
-        setMessage(QStringLiteral("取り込む画像が選ばれていません"));
+        setMessage(QStringLiteral("取り込むファイルが選ばれていません"));
         return;
     }
     setBusy(false, true);
     setMessage(QStringLiteral("取り込んでいます…"));
-    const QString usbDir = usbDir_, bgDir = backgroundDir_, decoDir = decorationDir_;
-    startWorker([this, paths, kind, usbDir, bgDir, decoDir]() {
+    const QString usbDir = usbDir_, bgDir = backgroundDir_, decoDir = decorationDir_, soundDir = soundDir_;
+    startWorker([this, paths, kind, usbDir, bgDir, decoDir, soundDir]() {
         ImportResult r;
         struct Job { QString src, name, kind; qint64 size; };
         QList<Job> jobs;
@@ -251,19 +319,31 @@ void ImageImporter::importFiles(const QStringList &paths, const QString &kind) {
             if (parts.size() < 2) { ++r.skipped; continue; }
             parts.removeFirst();   // デバイス名
             const QString name = parts.takeLast();
-            const QString k = kind == QLatin1String("auto") ? suggestedKind(parts) : kind;
+            const bool sound = isSoundName(name);
+            if (!sound && !isImageName(name)) { ++r.skipped; r.logs << QStringLiteral("skip (not importable): %1").arg(canon); continue; }
+            const QString k = kind == QLatin1String("auto") ? suggestedKind(parts, sound) : kind;
             const qint64 size = fi.size();
-            if (k.isEmpty() || !isImageName(name) || name.toUtf8().size() > 200 || size <= 0 || size > kMaxFileBytes) {
+            const bool isMp3 = QFileInfo(name).suffix().compare(QLatin1String("mp3"), Qt::CaseInsensitive) == 0;
+            // 種類に合うか: 画像は背景・飾りへ、効果音は 4 種類へ。MP3 は起動音だけ。短い効果音は小さいものだけ
+            const bool kindOk = !k.isEmpty() && (sound ? isSoundKind(k) : (k == kBackground || k == kDecoration)) && !(isMp3 && k != QLatin1String("start"));
+            const qint64 limit = (sound && k != QLatin1String("start")) ? kMaxShortSoundBytes : kMaxFileBytes;
+            if (!kindOk || name.toUtf8().size() > 200 || size <= 0 || size > limit) {
                 ++r.skipped;
-                r.logs << QStringLiteral("skip (not importable): %1").arg(canon);
+                r.logs << QStringLiteral("skip (not importable here): %1 -> %2").arg(canon, k);
                 continue;
             }
-            // 中身が本当に画像か・大きすぎないかを、ヘッダだけ読んで確かめる(全部は読み込まない)
-            QImageReader reader(canon);
-            const QSize px = reader.size();
-            if (!reader.canRead() || (px.isValid() && (px.width() > kMaxPixels || px.height() > kMaxPixels))) {
+            // 中身が本当にその種類か確かめる(画像: ヘッダだけ読んで大きさも見る / 効果音: WAV・MP3 のヘッダ)
+            bool contentOk;
+            if (sound) {
+                contentOk = isMp3 ? validMp3(canon) : validWav(canon);
+            } else {
+                QImageReader reader(canon);
+                const QSize px = reader.size();
+                contentOk = reader.canRead() && !(px.isValid() && (px.width() > kMaxPixels || px.height() > kMaxPixels));
+            }
+            if (!contentOk) {
                 ++r.skipped;
-                r.logs << QStringLiteral("skip (unreadable or too large image): %1").arg(canon);
+                r.logs << QStringLiteral("skip (unreadable or unsupported content): %1").arg(canon);
                 continue;
             }
             jobs.append({canon, name, k, size});
@@ -279,14 +359,14 @@ void ImageImporter::importFiles(const QStringList &paths, const QString &kind) {
         if (r.fatal.isEmpty()) {
             for (const Job &j : std::as_const(jobs)) {
                 if (cancel_.load()) break;
-                const QString destDir = j.kind == kBackground ? bgDir : decoDir;
+                const QString destDir = j.kind == kBackground ? bgDir : j.kind == kDecoration ? decoDir : soundDir + QLatin1Char('/') + j.kind;
                 QDir().mkpath(destDir);
-                // 取り込み先の一覧(ThemeSettings)は拡張子を小文字か大文字で探すので、拡張子は小文字にそろえる
+                // 取り込み先の一覧(ThemeSettings・SystemSound)は拡張子を小文字か大文字で探すので、拡張子は小文字にそろえる
                 const QFileInfo nf(j.name);
                 const QString base = nf.completeBaseName(), ext = nf.suffix().toLower();
                 QString dest = QStringLiteral("%1/%2.%3").arg(destDir, base, ext);
                 bool same = false;
-                // 同じ名前があるとき: 同じ中身なら飛ばし、別の画像なら _2, _3 … を付ける
+                // 同じ名前があるとき: 同じ中身なら飛ばし、別のファイルなら _2, _3 … を付ける
                 for (int n = 2; QFileInfo::exists(dest); ++n) {
                     if (sameContent(j.src, dest)) { same = true; break; }
                     if (n > 999) { dest.clear(); break; }
@@ -297,7 +377,7 @@ void ImageImporter::importFiles(const QStringList &paths, const QString &kind) {
                 const QString tmp = QStringLiteral("%1/.oc-import-%2-%3.part").arg(destDir).arg(QCoreApplication::applicationPid()).arg(++counter);
                 const QString err = copyFile(j.src, dest, tmp, cancel_);
                 if (err.isEmpty()) {
-                    (j.kind == kBackground ? r.bg : r.deco)++;
+                    ++r.done[j.kind];
                     r.logs << QStringLiteral("imported %1 -> %2").arg(j.src, dest);
                 } else {
                     ++r.failed;
@@ -309,24 +389,35 @@ void ImageImporter::importFiles(const QStringList &paths, const QString &kind) {
         QMetaObject::invokeMethod(this, [this, r]() {
             for (const QString &l : r.logs) log::info("IMPORT", l);
             if (!r.fatal.isEmpty()) log::warn("IMPORT", r.fatal);
+            // 取り込み先の表示名と数え方(画像は枚、効果音は件)
+            static const QList<std::tuple<QString, QString, QString>> kNames = {
+                {kBackground, QStringLiteral("背景"), QStringLiteral("枚")},
+                {kDecoration, QStringLiteral("飾り"), QStringLiteral("枚")},
+                {QStringLiteral("click"), QStringLiteral("操作音"), QStringLiteral("件")},
+                {QStringLiteral("start"), QStringLiteral("起動音"), QStringLiteral("件")},
+                {QStringLiteral("alert"), QStringLiteral("警告音"), QStringLiteral("件")},
+                {QStringLiteral("caution"), QStringLiteral("注意音"), QStringLiteral("件")},
+            };
             QStringList parts;
-            if (r.bg > 0) parts << QStringLiteral("背景に %1 枚").arg(r.bg);
-            if (r.deco > 0) parts << QStringLiteral("飾りに %1 枚").arg(r.deco);
+            for (const auto &[k, name, unit] : kNames) {
+                if (r.done.value(k) > 0) parts << QStringLiteral("%1に %2 %3").arg(name).arg(r.done.value(k)).arg(unit);
+            }
             QString msg;
             if (!r.fatal.isEmpty()) {
                 msg = r.fatal;
             } else {
-                msg = parts.isEmpty() ? QStringLiteral("取り込んだ画像はありません") : parts.join(QStringLiteral("、")) + QStringLiteral(" 取り込みました");
+                msg = parts.isEmpty() ? QStringLiteral("取り込んだファイルはありません") : parts.join(QStringLiteral("、")) + QStringLiteral(" 取り込みました");
                 QStringList notes;
-                if (r.same > 0) notes << QStringLiteral("%1 枚は同じ画像が入っているので飛ばしました").arg(r.same);
-                if (r.skipped > 0) notes << QStringLiteral("%1 枚は取り込めない画像(行き先が決まらない・大きすぎる・読めない)なので飛ばしました").arg(r.skipped);
-                if (r.failed > 0) notes << QStringLiteral("%1 枚は失敗しました").arg(r.failed);
+                if (r.same > 0) notes << QStringLiteral("%1 件は同じファイルが入っているので飛ばしました").arg(r.same);
+                if (r.skipped > 0) notes << QStringLiteral("%1 件は取り込めない(取り込み先が決まらない・種類に合わない・大きすぎる・読めない)ので飛ばしました").arg(r.skipped);
+                if (r.failed > 0) notes << QStringLiteral("%1 件は失敗しました").arg(r.failed);
                 if (!notes.isEmpty()) msg += QStringLiteral("(") + notes.join(QStringLiteral(" / ")) + QStringLiteral(")");
             }
             setBusy(false, false);
             setMessage(msg);
-            if (r.bg > 0) emit imported(kBackground, r.bg);
-            if (r.deco > 0) emit imported(kDecoration, r.deco);
+            for (auto it = r.done.cbegin(); it != r.done.cend(); ++it) {
+                if (it.value() > 0) emit imported(it.key(), it.value());
+            }
         }, Qt::QueuedConnection);
     });
 }

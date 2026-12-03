@@ -426,13 +426,16 @@ static int runApplication(int argc, char *argv[]) {
     opencruise::ShutdownManager shutdownManager;
     // アプリの更新(USB メモリ・ネット)と Wi-Fi(設定 > システム > アップデート / ネットワーク)。QML より長生きさせるため engine より先に作る
     opencruise::UpdateManager updater;
-    // USB メモリなどの画像を、背景・飾りのフォルダへ取り込む(設定 > テーマ・背景)。取り込んだら画像の一覧を読み直す。
-    // コピー中は更新の開始・再起動を止める(QML 側)。themeSettings より後に作るので、先に壊れることはない
-    opencruise::ImageImporter imageImporter(themeSettings.backgroundFolder(), themeSettings.decorationFolder());
+    // USB メモリなどの画像・効果音を、背景・飾り・効果音のフォルダへ取り込む(設定 > 表示と操作 > USB メモリと画像)。
+    // 取り込んだら、画像は ThemeSettings、効果音は SystemSound の一覧を読み直す。
+    // コピー中は更新の開始・再起動を止める(QML 側)。themeSettings・systemSound より後に作るので、先に壊れることはない
+    opencruise::ImageImporter imageImporter(themeSettings.backgroundFolder(), themeSettings.decorationFolder(),
+                                            systemSound.userSoundDirectory());
     QObject::connect(&imageImporter, &opencruise::ImageImporter::imported, &themeSettings,
-                     [&themeSettings](const QString &kind) {
+                     [&themeSettings, &systemSound](const QString &kind) {
                          if (kind == QStringLiteral("background")) themeSettings.refreshBackgroundImages();
-                         else themeSettings.refreshDecorationImages();
+                         else if (kind == QStringLiteral("decoration")) themeSettings.refreshDecorationImages();
+                         else systemSound.rescan();   // click / start / alert / caution
                      });
     opencruise::WifiManager wifi;
     shutdownManager.addTask(QStringLiteral("save-settings"), QStringLiteral("設定の保存"),

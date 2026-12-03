@@ -173,6 +173,8 @@ cmake ... -DOPENCRUISE_ENABLE_AASDK=OFF \
 - `~/.local/share/OpenCruise/backgrounds` に PNG/JPEG を置くと選べる（並べ方：並べる・画面を埋める・引き伸ばし）。濃さも変えられる。
 - **USB メモリから取り込み** (`ui/ImageImporter`)：「設定 > 表示と操作 > テーマ・背景」のチェックで有効。USB メモリは読み取り専用でつなぐ（`opencruise-usb-mount`）。更新時はコピーになるため「移動」不可。
 - 1 枚最大 32 MB・縦横 8192 px。本体の空きが 256 MB を下回る取り込みはしない。
+- 効果音(WAV / 起動音だけ MP3)も同じ画面(設定「表示と操作 > USB メモリから取り込み」)から、操作音・起動音・警告音・注意音のどれかへ取り込める。フォルダ名が `click` / `start` / `alert` / `caution` なら自動で振り分ける。操作音・警告音・注意音は 8 MB まで。取り込み先は `~/.local/share/OpenCruise/sounds/<種類>/`
+- 注意音も、警告音と同じく「電子音(合成音)」を選べる(設定「音 > 効果音」)。ピッ・ピピッ・ポーンなどのプリセットと、波形・高さ・長さ・音量を、警告音とは別々に設定できる(`SystemSound` の `cautionSynth`)
 
 ### 飾りの画像 (Decoration)
 

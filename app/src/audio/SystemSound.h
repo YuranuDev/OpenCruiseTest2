@@ -13,8 +13,10 @@
  * 再生は QSoundEffect なので、操作音・警告音に使えるのは WAV だけ(すぐ鳴らす・繰り返すため)。
  * 起動音だけは MP3 も選べる(MP3 を選んだときは QMediaPlayer で鳴らす。鳴り始めまで少し時間がかかってもよいため)。
  * 試聴も、MP3 なら QMediaPlayer で鳴らす。
- * 警告音(alert)は WAV のほかに「合成音」を選べる。波形・高さ(2 音目で交互にも)・回数・長さ・間隔・
+ * 警告音(alert)・注意音(caution)は WAV のほかに「電子音(合成音)」を選べる。波形・高さ(2 音目で交互にも)・回数・長さ・
  * フェード・音量を設定でき、その設定から WAV をキャッシュフォルダに作って鳴らす(設定を変えるたびに作り直す)。
+ * 設定は警告音(synth)と注意音(cautionSynth)で別々に持つ(保存先: sound/synth/ と sound/cautionSynth/)。
+ * 「ずっと鳴らす」・繰り返す間隔は警告音だけ(注意音は 1 回だけ鳴る)。
  * 警告音を繰り返す間隔(alertInterval)は、WAV・合成音のどちらにも効く(繰り返すのは WarningAlarm)。
  * 鳴らし方(alertContinuous)を「ずっと鳴らす」にすると、警告がある間(alertActive が true の間)は警告音を
  * 途切れずにループ再生し続ける。合成音はつなぎ目で途切れないよう、末尾の無音を付けず、1 音の長さを波の周期に合わせる。
@@ -86,6 +88,9 @@ class SystemSound : public QObject {
     Q_PROPERTY(QVariantMap synth READ synth NOTIFY synthChanged)
     /// 合成音 1 回分の長さ[ms]
     Q_PROPERTY(int synthLengthMs READ synthLengthMs NOTIFY synthChanged)
+    /// 注意音の電子音の設定(項目は synth と同じ。既定は控えめな 1 音)と、1 回分の長さ[ms]
+    Q_PROPERTY(QVariantMap cautionSynth READ cautionSynth NOTIFY synthChanged)
+    Q_PROPERTY(int cautionSynthLengthMs READ cautionSynthLengthMs NOTIFY synthChanged)
     /// 警告音を繰り返す間隔[ms](WarningAlarm が使う)
     Q_PROPERTY(int alertInterval READ alertInterval WRITE setAlertInterval NOTIFY synthChanged)
     /// 警告音の鳴らし方。false: 間隔をあけて繰り返す / true: 警告がある間ずっと鳴らし続ける(保存する)
@@ -104,7 +109,7 @@ public:
 
     /**
      * @brief 名前の音を鳴らす。未知の名前は無視する。操作音は連打時に間引く。
-     * @param name "click"(操作音)/ "start"(起動音)/ "alert"(警告音)
+     * @param name "click"(操作音)/ "start"(起動音)/ "alert"(警告音)/ "caution"(注意音)
      */
     Q_INVOKABLE void play(const QString &name);
 
@@ -136,8 +141,20 @@ public:
     /** @brief 今の合成音を 1 回鳴らす(設定画面の試聴)。 */
     Q_INVOKABLE void previewSynth();
 
+    /**
+     * @brief カテゴリ("alert" / "caution")を指定して、合成音を操作する(設定画面で警告音・注意音を同じ部品で扱うため)。
+     *        setSynthValue / applySynthPreset / previewSynth は "alert" 用の同じ操作。
+     * @param name 警告音は applySynthPreset と同じ。注意音は "pi"(ピッ)/ "pipi"(ピピッ)/ "pon"(ポーン)/
+     *             "up"(上がる 2 音)/ "chime"(下がる 2 音)
+     */
+    Q_INVOKABLE void setSynthValueFor(const QString &category, const QString &key, const QVariant &value);
+    Q_INVOKABLE void applySynthPresetFor(const QString &category, const QString &name);
+    Q_INVOKABLE void previewSynthFor(const QString &category);
+
     QVariantMap synth() const { return synth_; }
     int synthLengthMs() const;
+    QVariantMap cautionSynth() const { return cautionSynth_; }
+    int cautionSynthLengthMs() const;
     int alertInterval() const { return alertInterval_; }
     void setAlertInterval(int ms);
     bool alertContinuous() const { return alertContinuous_; }
@@ -182,8 +199,8 @@ private:
     QUrl urlFor(const QString &category, const QString &id) const;
     /** @brief 保存した合成音の設定を読む(無い項目は既定値)。 */
     void loadSynth();
-    /** @brief 合成音の設定から WAV を作り、警告音に合成音を選んでいれば読み込み直す。 */
-    void rebuildSynth();
+    /** @brief カテゴリ("alert" / "caution")の合成音の設定から WAV を作り、そのカテゴリに合成音を選んでいれば読み込み直す。 */
+    void rebuildSynth(const QString &category);
     /** @brief 「ずっと鳴らす」のループ再生を、alertActive / alertContinuous に合わせて始める・止める。 */
     void updateAlertLoop();
     /** @brief フォルダ内の、カテゴリで使える音のファイル名(名前順)。起動音は WAV と MP3、ほかは WAV だけ。 */
@@ -229,7 +246,9 @@ private:
     bool alertActive_ = false;
     bool alertLooping_ = false; ///< 「ずっと鳴らす」でループ再生している
     int synthSerial_ = 0;   ///< 作り直すたびに増やす(同じファイル名だと再生器が読み直さないため、名前を変える)
-    QString synthPath_;     ///< 今の合成音の WAV
+    QString synthPath_;     ///< 今の合成音(警告音)の WAV
+    QVariantMap cautionSynth_;  ///< 注意音の合成音の設定
+    QString cautionSynthPath_;  ///< 今の合成音(注意音)の WAV
 
     /** @brief 指/マウスの押下状態からラッチを更新する。押下が始まった瞬間だけ操作音を鳴らし、全部離れたら解除する。 */
     void updateTouchLatch();

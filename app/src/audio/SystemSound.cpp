@@ -34,19 +34,22 @@ const QString kBuiltinPrefix = QStringLiteral("builtin:");
 const QString kUserPrefix = QStringLiteral("user:");
 const QStringList kCategories = {QStringLiteral("click"), QStringLiteral("start"), QStringLiteral("alert"),
                                  QStringLiteral("caution")};
-const QString kSynthId = QStringLiteral("synth"); ///< 警告音の「合成音」
+const QString kSynthId = QStringLiteral("synth"); ///< 警告音・注意音の「電子音(合成音)」
+const QString kAlert = QStringLiteral("alert");
+const QString kCaution = QStringLiteral("caution");
 
-/// 合成音の設定項目(範囲と既定値)
+/// 合成音の設定項目(範囲と既定値。def = 警告音、defCaution = 注意音。注意音は 1 回だけ鳴るので、控えめな 1 音が既定)
 struct SynthParam {
     const char *key;
     int min;
     int max;
     int def;
+    int defCaution;
 };
 constexpr SynthParam kSynthParams[] = {
-    {"waveform", 0, 3, 0},       {"frequency", 200, 6000, 2000}, {"frequency2", 0, 6000, 0},
-    {"pulses", 1, 8, 2},         {"pulseMs", 20, 1000, 90},      {"gapMs", 0, 1000, 70},
-    {"fadeMs", 0, 50, 4},        {"volume", 10, 100, 80},
+    {"waveform", 0, 3, 0, 0},       {"frequency", 200, 6000, 2000, 1500}, {"frequency2", 0, 6000, 0, 0},
+    {"pulses", 1, 8, 2, 1},         {"pulseMs", 20, 1000, 90, 140},       {"gapMs", 0, 1000, 70, 60},
+    {"fadeMs", 0, 50, 4, 6},        {"volume", 10, 100, 80, 70},
 };
 constexpr int kIntervalMin = 300;
 constexpr int kIntervalMax = 10000;
@@ -107,6 +110,83 @@ QString fallbackResource(const QString &category) {
 bool isCategory(const QString &category) {
     return kCategories.contains(category);
 }
+/// 電子音(合成音)を作れるカテゴリ
+bool hasSynth(const QString &category) {
+    return category == kAlert || category == kCaution;
+}
+/// 合成音の設定の保存先(警告音は従来のまま sound/synth/、注意音は sound/cautionSynth/)
+QString synthKey(const QString &category, const QString &key) {
+    return (category == kCaution ? QStringLiteral("sound/cautionSynth/") : QStringLiteral("sound/synth/")) + key;
+}
+/// 合成音 1 回分の長さ[ms]
+int synthLengthOf(const QVariantMap &m) {
+    const int pulses = m.value(QStringLiteral("pulses")).toInt();
+    return pulses * m.value(QStringLiteral("pulseMs")).toInt() + std::max(0, pulses - 1) * m.value(QStringLiteral("gapMs")).toInt();
+}
+
+/**
+ * @brief 合成音の設定から 16 bit・モノラルの PCM を作る。
+ * @param continuous 「ずっと鳴らす」(ループ)用か。true なら、1 音を波の周期の整数倍にして末尾の無音を付けない(つなぎ目で途切れないように)
+ */
+QByteArray synthPcm(const QVariantMap &params, bool continuous) {
+    const int waveform = params.value(QStringLiteral("waveform")).toInt();
+    const double f1 = params.value(QStringLiteral("frequency")).toInt();
+    const int f2raw = params.value(QStringLiteral("frequency2")).toInt();
+    const double f2 = f2raw > 0 ? f2raw : f1;
+    const int pulses = params.value(QStringLiteral("pulses")).toInt();
+    const int pulseMsLen = kSampleRate * params.value(QStringLiteral("pulseMs")).toInt() / 1000;
+    const int gapLen = kSampleRate * params.value(QStringLiteral("gapMs")).toInt() / 1000;
+    const int fadeMs = params.value(QStringLiteral("fadeMs")).toInt();
+    const double amp = 0.9 * params.value(QStringLiteral("volume")).toInt() / 100.0;
+
+    QByteArray pcm;
+    pcm.reserve((pulses * (pulseMsLen + gapLen) + kSampleRate / 50) * 2);
+    const auto put = [&pcm](double s) {
+        const auto v = static_cast<qint16>(std::lround(std::clamp(s, -1.0, 1.0) * 32767.0));
+        pcm.append(char(v & 0xff));
+        pcm.append(char((v >> 8) & 0xff));
+    };
+    for (int p = 0; p < pulses; ++p) {
+        const double f = (p % 2 == 1) ? f2 : f1; // 2 音目を違う高さにすると交互に鳴る
+        // ずっと鳴らすときは、1 音を波の周期の整数倍にして、つなぎ目(次の音・ループの頭)で「プツッ」と言わないようにする
+        int pulseLen = pulseMsLen;
+        if (continuous) {
+            const double period = kSampleRate / f;
+            pulseLen = std::max(1, static_cast<int>(std::lround(std::max(1.0, std::round(pulseMsLen / period)) * period)));
+        }
+        const int fadeLen = std::min(kSampleRate * fadeMs / 1000, pulseLen / 2);
+        for (int i = 0; i < pulseLen; ++i) {
+            const double phase = std::fmod(f * i / kSampleRate, 1.0);
+            double s = 0;
+            switch (waveform) {
+            case 1: s = (phase < 0.5 ? 1.0 : -1.0) * 0.55; break;      // 矩形(サインと聞こえの大きさをそろえる)
+            case 2: s = 1.0 - 4.0 * std::abs(phase - 0.5); break;      // 三角
+            case 3: s = (2.0 * phase - 1.0) * 0.65; break;             // のこぎり
+            default: s = std::sin(6.283185307179586 * phase); break;          // サイン
+            }
+            double env = 1.0;
+            if (fadeLen > 0) {
+                env = std::min({1.0, double(i) / fadeLen, double(pulseLen - i) / fadeLen});
+            }
+            put(s * env * amp);
+        }
+        if (p < pulses - 1) {
+            for (int i = 0; i < gapLen; ++i) {
+                put(0);
+            }
+        }
+    }
+    if (!continuous) {
+        for (int i = 0; i < kSampleRate / 50; ++i) { // 末尾に 20 ms の無音(切れ際のノイズ防止。ループするときは付けない)
+            put(0);
+        }
+    } else if (gapLen > 0 && pulses > 0) {
+        for (int i = 0; i < gapLen; ++i) { // ループの頭へ戻るまでにも、音と音の間をあける
+            put(0);
+        }
+    }
+    return pcm;
+}
 } // namespace
 
 SystemSound::SystemSound(AudioSettings *settings, QObject *parent)
@@ -135,7 +215,8 @@ SystemSound::SystemSound(AudioSettings *settings, QObject *parent)
         QDir().mkpath(userSoundDirectory() + QLatin1Char('/') + category);
     }
     loadSynth();
-    rebuildSynth();
+    rebuildSynth(kAlert);
+    rebuildSynth(kCaution);
     log::info("AUDIO", QStringLiteral("sound folders: bundled=%1 / user=%2")
                            .arg(builtinSoundDirectory().isEmpty() ? QStringLiteral("(not found)") : builtinSoundDirectory(),
                                 userSoundDirectory()));
@@ -227,8 +308,8 @@ QVariantList SystemSound::soundOptions(const QString &category) const {
     if (!isCategory(category)) {
         return list;
     }
-    if (category == QStringLiteral("alert")) {
-        list.append(QVariantMap{{QStringLiteral("id"), kSynthId}, {QStringLiteral("name"), QStringLiteral("合成音(自分で設定)")},
+    if (hasSynth(category)) {
+        list.append(QVariantMap{{QStringLiteral("id"), kSynthId}, {QStringLiteral("name"), QStringLiteral("電子音(自分で設定)")},
                                 {QStringLiteral("folder"), QStringLiteral("内蔵")}});
     }
     const QString builtin = builtinSoundDirectory();
@@ -266,8 +347,9 @@ void SystemSound::setSelectedSound(const QString &category, const QString &id) {
 
 QUrl SystemSound::urlFor(const QString &category, const QString &id) const {
     if (id == kSynthId) {
-        if (category == QStringLiteral("alert") && !synthPath_.isEmpty() && QFileInfo::exists(synthPath_)) {
-            return QUrl::fromLocalFile(synthPath_);
+        const QString &path = category == kCaution ? cautionSynthPath_ : synthPath_;
+        if (hasSynth(category) && !path.isEmpty() && QFileInfo::exists(path)) {
+            return QUrl::fromLocalFile(path);
         }
         return {};
     }
@@ -399,99 +481,54 @@ void SystemSound::rescan() {
 void SystemSound::loadSynth() {
     QSettings store = openStore();
     for (const SynthParam &p : kSynthParams) {
-        const int v = store.value(QStringLiteral("sound/synth/") + QLatin1String(p.key), p.def).toInt();
-        synth_.insert(QLatin1String(p.key), std::clamp(v, p.min, p.max));
+        const QString key = QLatin1String(p.key);
+        synth_.insert(key, std::clamp(store.value(synthKey(kAlert, key), p.def).toInt(), p.min, p.max));
+        cautionSynth_.insert(key, std::clamp(store.value(synthKey(kCaution, key), p.defCaution).toInt(), p.min, p.max));
     }
     alertInterval_ = std::clamp(store.value(QStringLiteral("sound/alertInterval"), kIntervalDefault).toInt(),
                                 kIntervalMin, kIntervalMax);
     alertContinuous_ = store.value(QStringLiteral("sound/alertContinuous"), false).toBool();
     // 前回の起動で作った合成音の WAV を消しておく
     const QString dir = QStandardPaths::writableLocation(QStandardPaths::CacheLocation);
-    for (const QString &file : QDir(dir).entryList({QStringLiteral("alert-synth-*.wav")}, QDir::Files)) {
+    for (const QString &file : QDir(dir).entryList({QStringLiteral("alert-synth-*.wav"), QStringLiteral("caution-synth-*.wav")}, QDir::Files)) {
         QFile::remove(dir + QLatin1Char('/') + file);
     }
 }
 
 int SystemSound::synthLengthMs() const {
-    const int pulses = synth_.value(QStringLiteral("pulses")).toInt();
-    return pulses * synth_.value(QStringLiteral("pulseMs")).toInt()
-           + std::max(0, pulses - 1) * synth_.value(QStringLiteral("gapMs")).toInt();
+    return synthLengthOf(synth_);
 }
 
-void SystemSound::rebuildSynth() {
-    const int waveform = synth_.value(QStringLiteral("waveform")).toInt();
-    const double f1 = synth_.value(QStringLiteral("frequency")).toInt();
-    const int f2raw = synth_.value(QStringLiteral("frequency2")).toInt();
-    const double f2 = f2raw > 0 ? f2raw : f1;
-    const int pulses = synth_.value(QStringLiteral("pulses")).toInt();
-    const int pulseMsLen = kSampleRate * synth_.value(QStringLiteral("pulseMs")).toInt() / 1000;
-    const int gapLen = kSampleRate * synth_.value(QStringLiteral("gapMs")).toInt() / 1000;
-    const int fadeMs = synth_.value(QStringLiteral("fadeMs")).toInt();
-    const double amp = 0.9 * synth_.value(QStringLiteral("volume")).toInt() / 100.0;
+int SystemSound::cautionSynthLengthMs() const {
+    return synthLengthOf(cautionSynth_);
+}
 
-    QByteArray pcm;
-    pcm.reserve((pulses * (pulseMsLen + gapLen) + kSampleRate / 50) * 2);
-    const auto put = [&pcm](double s) {
-        const auto v = static_cast<qint16>(std::lround(std::clamp(s, -1.0, 1.0) * 32767.0));
-        pcm.append(char(v & 0xff));
-        pcm.append(char((v >> 8) & 0xff));
-    };
-    for (int p = 0; p < pulses; ++p) {
-        const double f = (p % 2 == 1) ? f2 : f1; // 2 音目を違う高さにすると交互に鳴る
-        // ずっと鳴らすときは、1 音を波の周期の整数倍にして、つなぎ目(次の音・ループの頭)で「プツッ」と言わないようにする
-        int pulseLen = pulseMsLen;
-        if (alertContinuous_) {
-            const double period = kSampleRate / f;
-            pulseLen = std::max(1, static_cast<int>(std::lround(std::max(1.0, std::round(pulseMsLen / period)) * period)));
-        }
-        const int fadeLen = std::min(kSampleRate * fadeMs / 1000, pulseLen / 2);
-        for (int i = 0; i < pulseLen; ++i) {
-            const double phase = std::fmod(f * i / kSampleRate, 1.0);
-            double s = 0;
-            switch (waveform) {
-            case 1: s = (phase < 0.5 ? 1.0 : -1.0) * 0.55; break;      // 矩形(サインと聞こえの大きさをそろえる)
-            case 2: s = 1.0 - 4.0 * std::abs(phase - 0.5); break;      // 三角
-            case 3: s = (2.0 * phase - 1.0) * 0.65; break;             // のこぎり
-            default: s = std::sin(6.283185307179586 * phase); break;          // サイン
-            }
-            double env = 1.0;
-            if (fadeLen > 0) {
-                env = std::min({1.0, double(i) / fadeLen, double(pulseLen - i) / fadeLen});
-            }
-            put(s * env * amp);
-        }
-        if (p < pulses - 1) {
-            for (int i = 0; i < gapLen; ++i) {
-                put(0);
-            }
-        }
+void SystemSound::rebuildSynth(const QString &category) {
+    if (!hasSynth(category)) {
+        return;
     }
-    if (!alertContinuous_) {
-        for (int i = 0; i < kSampleRate / 50; ++i) { // 末尾に 20 ms の無音(切れ際のノイズ防止。ループするときは付けない)
-            put(0);
-        }
-    } else if (gapLen > 0 && pulses > 0) {
-        for (int i = 0; i < gapLen; ++i) { // ループの頭へ戻るまでにも、音と音の間をあける
-            put(0);
-        }
-    }
+    const bool caution = category == kCaution;
+    // 「ずっと鳴らす」は警告音だけ(注意音は 1 回だけ鳴らす)
+    const QByteArray pcm = synthPcm(caution ? cautionSynth_ : synth_, !caution && alertContinuous_);
 
     const QString dir = QStandardPaths::writableLocation(QStandardPaths::CacheLocation);
     QDir().mkpath(dir);
-    const QString path = dir + QStringLiteral("/alert-synth-%1.wav").arg(++synthSerial_);
+    const QString path = dir + QStringLiteral("/%1-synth-%2.wav").arg(category).arg(++synthSerial_);
     if (!writeWav(path, pcm)) {
         log::warn("AUDIO", QStringLiteral("cannot write the synthesized sound: ") + path);
         return;
     }
-    const QString old = synthPath_;
-    synthPath_ = path;
-    if (selectedSound(QStringLiteral("alert")) == kSynthId) {
-        loadCategory(QStringLiteral("alert"));
+    QString &current = caution ? cautionSynthPath_ : synthPath_;
+    const QString old = current;
+    current = path;
+    if (selectedSound(category) == kSynthId) {
+        loadCategory(category);
     }
     if (!old.isEmpty()) {
         // 前の合成音のファイルを消す(試聴中でなければ)。再生器を見るので、再生用のスレッドで
         onAudio([this, old]() {
-            if (preview_->source() != QUrl::fromLocalFile(old) && alert_->source() != QUrl::fromLocalFile(old)) {
+            const QUrl oldUrl = QUrl::fromLocalFile(old);
+            if (preview_->source() != oldUrl && alert_->source() != oldUrl && caution_->source() != oldUrl) {
                 QFile::remove(old);
             }
         });
@@ -499,28 +536,37 @@ void SystemSound::rebuildSynth() {
 }
 
 void SystemSound::setSynthValue(const QString &key, const QVariant &value) {
+    setSynthValueFor(kAlert, key, value);
+}
+
+void SystemSound::setSynthValueFor(const QString &category, const QString &key, const QVariant &value) {
     const SynthParam *p = findParam(key);
-    if (!p) {
+    if (!p || !hasSynth(category)) {
         return;
     }
+    QVariantMap &params = category == kCaution ? cautionSynth_ : synth_;
     const int v = std::clamp(value.toInt(), p->min, p->max);
-    if (synth_.value(key).toInt() == v) {
+    if (params.value(key).toInt() == v) {
         return;
     }
-    synth_.insert(key, v);
-    openStore().setValue(QStringLiteral("sound/synth/") + key, v);
-    rebuildSynth();
+    params.insert(key, v);
+    openStore().setValue(synthKey(category, key), v);
+    rebuildSynth(category);
     applySettings();
     emit synthChanged();
 }
 
 void SystemSound::applySynthPreset(const QString &name) {
+    applySynthPresetFor(kAlert, name);
+}
+
+void SystemSound::applySynthPresetFor(const QString &category, const QString &name) {
     struct Preset {
         const char *name;
         int waveform, frequency, frequency2, pulses, pulseMs, gapMs, fadeMs, interval;
         bool continuous;
     };
-    static const Preset kPresets[] = {
+    static const Preset kAlertPresets[] = {
         {"pipi", 0, 2000, 0, 2, 90, 70, 4, 1400, false},   // ピピッ
         {"pii", 0, 2400, 0, 1, 500, 0, 8, 1500, false},    // ピー(長め 1 音)
         {"pipo", 0, 960, 770, 4, 160, 20, 6, 1600, false}, // ピポピポ(2 音を交互)
@@ -529,32 +575,59 @@ void SystemSound::applySynthPreset(const QString &name) {
         {"continuous", 0, 2400, 0, 1, 500, 0, 0, 1400, true},  // 警告中ずっと「ピーー」
         {"continuousPipo", 0, 960, 770, 2, 300, 0, 0, 1400, true}, // 警告中ずっと「ピーポーピーポー」
     };
-    for (const Preset &p : kPresets) {
-        if (name != QLatin1String(p.name)) {
-            continue;
-        }
-        QSettings store = openStore();
-        const std::pair<const char *, int> values[] = {{"waveform", p.waveform}, {"frequency", p.frequency},
-                                                       {"frequency2", p.frequency2}, {"pulses", p.pulses},
-                                                       {"pulseMs", p.pulseMs}, {"gapMs", p.gapMs}, {"fadeMs", p.fadeMs}};
-        for (const auto &[key, v] : values) {
-            synth_.insert(QLatin1String(key), v);
-            store.setValue(QStringLiteral("sound/synth/") + QLatin1String(key), v);
-        }
-        alertInterval_ = p.interval;
-        store.setValue(QStringLiteral("sound/alertInterval"), alertInterval_);
-        alertContinuous_ = p.continuous;
-        store.setValue(QStringLiteral("sound/alertContinuous"), alertContinuous_);
-        rebuildSynth();
-        applySettings();
-        updateAlertLoop();
-        emit synthChanged();
+    // 注意音は 1 回だけ鳴る(間隔・ずっと鳴らすは使わない)ので、警告音より控えめな音にする
+    static const Preset kCautionPresets[] = {
+        {"pi", 0, 1500, 0, 1, 140, 0, 6, 0, false},        // ピッ
+        {"pipi", 0, 1800, 0, 2, 80, 60, 5, 0, false},      // ピピッ
+        {"pon", 0, 880, 0, 1, 380, 0, 20, 0, false},       // ポーン(低めのやわらかい 1 音)
+        {"up", 0, 1000, 1250, 2, 120, 40, 12, 0, false},   // ピッポ(上がる 2 音)
+        {"chime", 2, 1320, 990, 2, 200, 30, 10, 0, false}, // チャイム(下がる 2 音)
+    };
+    if (!hasSynth(category)) {
         return;
     }
+    const bool caution = category == kCaution;
+    const auto find = [&](const Preset *list, size_t n) -> const Preset * {
+        for (size_t i = 0; i < n; ++i) {
+            if (name == QLatin1String(list[i].name)) {
+                return &list[i];
+            }
+        }
+        return nullptr;
+    };
+    const Preset *p = caution ? find(kCautionPresets, std::size(kCautionPresets)) : find(kAlertPresets, std::size(kAlertPresets));
+    if (!p) {
+        return;
+    }
+    QSettings store = openStore();
+    QVariantMap &params = caution ? cautionSynth_ : synth_;
+    const std::pair<const char *, int> values[] = {{"waveform", p->waveform}, {"frequency", p->frequency},
+                                                   {"frequency2", p->frequency2}, {"pulses", p->pulses},
+                                                   {"pulseMs", p->pulseMs}, {"gapMs", p->gapMs}, {"fadeMs", p->fadeMs}};
+    for (const auto &[key, v] : values) {
+        params.insert(QLatin1String(key), v);
+        store.setValue(synthKey(category, QLatin1String(key)), v);
+    }
+    if (!caution) {
+        alertInterval_ = p->interval;
+        store.setValue(QStringLiteral("sound/alertInterval"), alertInterval_);
+        alertContinuous_ = p->continuous;
+        store.setValue(QStringLiteral("sound/alertContinuous"), alertContinuous_);
+    }
+    rebuildSynth(category);
+    applySettings();
+    if (!caution) {
+        updateAlertLoop();
+    }
+    emit synthChanged();
 }
 
 void SystemSound::previewSynth() {
-    const QUrl url = urlFor(QStringLiteral("alert"), kSynthId);
+    previewSynthFor(kAlert);
+}
+
+void SystemSound::previewSynthFor(const QString &category) {
+    const QUrl url = urlFor(category, kSynthId);
     if (url.isEmpty()) {
         return;
     }
@@ -583,7 +656,7 @@ void SystemSound::setAlertContinuous(bool on) {
     }
     alertContinuous_ = on;
     openStore().setValue(QStringLiteral("sound/alertContinuous"), on);
-    rebuildSynth(); // つなぎ目の作り方が変わる
+    rebuildSynth(QStringLiteral("alert")); // つなぎ目の作り方が変わる
     updateAlertLoop();
     emit synthChanged();
 }
