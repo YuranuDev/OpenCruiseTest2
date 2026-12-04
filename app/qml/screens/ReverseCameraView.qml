@@ -39,7 +39,8 @@ Item {
         anchors.fill: parent
         visible: reverseCamera.guides && reverseCamera.receiving
         renderStrategy: Canvas.Cooperative
-        readonly property string key: [width, height, visible].join("|")
+        readonly property string key: [width, height, visible, reverseCamera.guideDepth, reverseCamera.guideWidth,
+                                       reverseCamera.guideLength].join("|")
         onKeyChanged: if (visible) requestPaint()
         onPaint: {
             const ctx = getContext("2d")
@@ -47,10 +48,14 @@ Item {
             const w = width, h = height
             if (w <= 0 || h <= 0) return
             // 左右の線(下の手前から奥へすぼまる)と、横の目盛り(距離の目安)
-            const yNear = 0.97, yFar = 0.42
+            // 形は設定(奥行き感・幅・長さ)で変える。標準は 奥行き 50・幅 100%・長さ 100%
+            const yNear = 0.97
+            const yFar = Math.max(0.12, yNear - 0.55 * reverseCamera.guideLength / 100)
+            const halfNear = 0.33 * reverseCamera.guideWidth / 100
+            const taper = 0.34 * reverseCamera.guideDepth / 100
             const xAt = (y, side) => {   // 線の x(side: -1 = 左 / 1 = 右)
                 const t = (yNear - y) / (yNear - yFar)
-                const half = 0.33 - 0.17 * t
+                const half = Math.max(0.03, halfNear - taper * t)
                 return w * (0.5 + side * half)
             }
             const lw = Math.max(3, h * 0.008)
@@ -67,9 +72,10 @@ Item {
                     ctx.stroke()
                 }
             }
-            const bands = [{ y0: yNear, y1: 0.8, color: "#ff3b30" },
-                           { y0: 0.8, y1: 0.6, color: "#ffcc00" },
-                           { y0: 0.6, y1: yFar, color: "#34c759" }]
+            const span = yNear - yFar
+            const bands = [{ y0: yNear, y1: yNear - span * 0.36, color: "#ff3b30" },
+                           { y0: yNear - span * 0.36, y1: yNear - span * 0.68, color: "#ffcc00" },
+                           { y0: yNear - span * 0.68, y1: yFar, color: "#34c759" }]
             for (const b of bands) {
                 for (const side of [-1, 1]) stroke([[xAt(b.y0, side), h * b.y0], [xAt(b.y1, side), h * b.y1]], b.color)
                 // 奥側の端に、内向きの短い横線
@@ -211,4 +217,33 @@ Item {
         }
         MouseArea { id: endMouse; anchors.fill: parent; anchors.margins: -8; onClicked: reverseCamera.setPreview(false) }
     }
+
+    // ---- 右下: ガイド線の調整(バック中でも変えられる) ----
+    Rectangle {
+        id: gearBtn
+        visible: reverseCamera.guides
+        opacity: root.chromeOpacity
+        anchors { right: parent.right; bottom: parent.bottom; margins: Theme.margin * 1.5 }
+        width: root.barH; height: root.barH
+        radius: height / 2
+        color: gearMouse.pressed || shapePanel.visible ? Qt.rgba(1, 1, 1, 0.3) : Qt.rgba(0.07, 0.08, 0.1, 0.78)
+        border.width: 1.5
+        border.color: Qt.rgba(1, 1, 1, 0.4)
+        MaterialIcon { anchors.centerIn: parent; name: "tune"; size: Math.round(32 * root.unit); color: "#ffffff" }
+        MouseArea { id: gearMouse; anchors.fill: parent; anchors.margins: -8; onClicked: shapePanel.visible = !shapePanel.visible }
+    }
+    Rectangle {
+        id: shapePanel
+        visible: false
+        anchors { right: parent.right; bottom: gearBtn.top; margins: Theme.margin * 1.5; bottomMargin: Theme.margin * 0.6 }
+        width: Math.min(parent.width - Theme.margin * 3, shapeCol.implicitWidth + 40 * root.unit)
+        height: shapeCol.implicitHeight + 40 * root.unit
+        radius: Theme.radius
+        color: Qt.rgba(0.07, 0.08, 0.1, 0.88)
+        border.width: 1.5
+        border.color: Qt.rgba(1, 1, 1, 0.4)
+        MouseArea { anchors.fill: parent }   // パネル上のタッチは下に通さない
+        GuideShapeControls { id: shapeCol; anchors.centerIn: parent }
+    }
+    onShownChanged: if (!shown) shapePanel.visible = false
 }

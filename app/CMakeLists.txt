@@ -121,6 +121,7 @@ qt_add_qml_module(opencruise
         qml/settings/pages/SettingsPageAlerts.qml
         qml/settings/pages/SettingsPageCamera.qml
         qml/screens/ReverseCameraView.qml
+        qml/screens/GuideShapeControls.qml
         qml/screens/ShutdownScreen.qml
         qml/screens/ReverseCameraVideo.qml
         qml/settings/pages/SettingsPageSystem.qml

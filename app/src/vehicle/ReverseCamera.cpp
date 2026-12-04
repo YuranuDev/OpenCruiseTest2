@@ -62,6 +62,9 @@ ReverseCamera::ReverseCamera(QObject *parent) : QObject(parent) {
     deviceName_ = store.value(QStringLiteral("camera/deviceName")).toString();
     mirror_ = store.value(QStringLiteral("camera/mirror"), false).toBool();
     guides_ = store.value(QStringLiteral("camera/guides"), true).toBool();
+    guideDepth_ = std::clamp(store.value(QStringLiteral("camera/guideDepth"), 50).toInt(), 0, 100);
+    guideWidth_ = std::clamp(store.value(QStringLiteral("camera/guideWidth"), 100).toInt(), 50, 150);
+    guideLength_ = std::clamp(store.value(QStringLiteral("camera/guideLength"), 100).toInt(), 50, 150);
     fill_ = store.value(QStringLiteral("camera/fill"), false).toBool();
     keepWarm_ = store.value(QStringLiteral("camera/keepWarm"), false).toBool();
 
@@ -260,6 +263,29 @@ void ReverseCamera::setGuides(bool on) {
     if (on == guides_) return;
     guides_ = on;
     save(QStringLiteral("camera/guides"), guides_);
+}
+void ReverseCamera::setGuideDepth(int v) {
+    v = std::clamp(v, 0, 100);
+    if (v == guideDepth_) return;
+    guideDepth_ = v;
+    save(QStringLiteral("camera/guideDepth"), guideDepth_);
+}
+void ReverseCamera::setGuideWidth(int v) {
+    v = std::clamp(v, 50, 150);
+    if (v == guideWidth_) return;
+    guideWidth_ = v;
+    save(QStringLiteral("camera/guideWidth"), guideWidth_);
+}
+void ReverseCamera::setGuideLength(int v) {
+    v = std::clamp(v, 50, 150);
+    if (v == guideLength_) return;
+    guideLength_ = v;
+    save(QStringLiteral("camera/guideLength"), guideLength_);
+}
+void ReverseCamera::resetGuideShape() {
+    setGuideDepth(50);
+    setGuideWidth(100);
+    setGuideLength(100);
 }
 void ReverseCamera::setFill(bool on) {
     if (on == fill_) return;

@@ -96,6 +96,13 @@ SettingsPage {
             }
         }
         SettingsRow {
+            visible: reverseCamera.guides
+            label: "ガイド線の形"
+            description: "奥行き感(0 で平行、大きいほど奥ですぼまる)・幅・長さを調整します。バック中も画面右下のボタンで変えられます"
+            stacked: true
+            GuideShapeControls {}
+        }
+        SettingsRow {
             label: "表示のしかた"
             SettingsChoice {
                 model: ["全体を表示", "画面を埋める"]
