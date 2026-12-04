@@ -30,6 +30,7 @@ scripts/build-os.sh --app-update  # アプリだけビルドして更新ファ�
 | `recipes-core/images/qt-appliance-image.bb` | Qt6 専用機の共通ベース(eglfs・ALSA・USB・UVC カメラ・NetworkManager(Wi-Fi)・avahi(mDNS)) |
 | `recipes-core/images/opencruise-image.bb` | 上のベース + OpenCruise アプリ |
 | `recipes-opencruise/opencruise/` | アプリのレシピ(qt6-cmake)、自動起動(`opencruise-launch` が版を選ぶ)、USB メモリの読み取り専用マウント、udev・polkit の権限、専用ユーザー |
+| (アプリのレシピが入れるもの) `/usr/share/opencruise/coreboot/` | リポジトリの `coreboot/`(起動ロゴ `bootlogo.bmp`)をそのまま置いたもの。coreboot の起動ロゴを変えるときの元データ |
 | `files/wic/opencruise-x86.wks.in` | x86 UEFI ディスク(GRUB + ルート + /home 2GB)。wrynose は `files/wic/` しか探さない |
 
 ## アプリの更新(USB メモリ・ネット)
@@ -83,6 +84,26 @@ evtest /dev/input/eventN                # libinput を通さない生のイベ�
 - **触った位置がずれる・向きが違う**: `/etc/udev/rules.d/` に `LIBINPUT_CALIBRATION_MATRIX` の規則を入れます(`scripts/install.sh` が Debian 用に作るものと同じ書き方です)。
 - **一覧にタッチパネルが無い(カーネルが認識していない)**: 内蔵のタッチパネルは I²C 接続のことが多く、`files/kernel/opencruise-touch.cfg`(`i2c-hid`・`hid-multitouch`・Intel の LPSS と GPIO のドライバ)を、レイヤーがカーネルに足します。カーネルの作り直し(数十分)が要ります。入ったかは、実機で `zcat /proc/config.gz | grep -E 'I2C_HID|HID_MULTITOUCH|PINCTRL_SUNRISEPOINT'` で確かめます。
 - **QEMU で試すとき**: `-device usb-tablet` は「タッチスクリーン」ではなく、絶対位置のマウスとして見えます。タップやドラッグは効きますが、`Capabilities: touch` にはなりません。タッチ専用の処理(マルチタッチなど)の確認は実機でします。
+
+## 音声デバイスが見つからないとき(Chromebook など)
+
+Chromebook(Intel)の音声は、Intel の DSP(SOF)のファームウェアとトポロジ、カーネルの SOF ドライバとマシンドライバがそろって初めて、ALSA のカードとして現れます。
+このリポジトリは `files/kernel/opencruise-audio.cfg`(カーネル)と `recipes-kernel/sof-bin/`(ファームウェアとトポロジ。thesofproject/sof-bin のリリースを取得)、イメージへの `alsa-ucm-conf` と `sof-bin` の追加で、これをそろえます。カーネルの作り直し(数十分)が要ります。
+
+実機で、上から順に確かめます。
+
+```
+cat /proc/asound/cards                              # 音声カードが 1 枚でもあるか(HDMI だけ、でも出る)
+aplay -l                                            # 再生デバイスの一覧
+ls /lib/firmware/intel/                             # sof, sof-tplg, sof-ipc4 ... があるか
+dmesg | grep -i -E 'sof|snd|audio|firmware|rt5682|max98|da7219|nau8825|cs42l42'
+cat /sys/class/dmi/id/product_name /sys/class/dmi/id/board_name   # 機種名(マシンドライバの選択に使う)
+```
+
+- **`dmesg` に `firmware: failed to load intel/sof/...` や `topology ... failed`**: ファームウェアかトポロジのファイル名が合っていません。表示されたファイル名が `/lib/firmware/intel/` の下にあるか確かめます。
+- **`dmesg` に `sof-audio-pci-intel-*` や `snd_sof` が出ない**: SOF のドライバが読み込まれていません。`lsmod | grep snd` と、`zcat /proc/config.gz | grep SND_SOC_SOF` で確かめます。
+- **SOF は読み込まれるのに、カードが 1 枚も出ない**: マシンドライバ(コーデックの組み合わせ)が見つかっていません。機種名と `dmesg` の `no matching ... machine` の行を、教えてください。
+- **カードは出るのに、音が出ない**: コーデックの経路(DAPM)が有効になっていない可能性があります。`alsaucm -c <カード名> set _verb HiFi set _enadev Speaker` で試します(UCM の名前は `alsaucm listcards` で調べます)。
 
 ## 確認済み・未確認
 

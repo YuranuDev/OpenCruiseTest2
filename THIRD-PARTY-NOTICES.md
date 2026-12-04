@@ -33,6 +33,8 @@ OpenCruise 自体のライセンスは、リポジトリ直下の [LICENSE](LICE
 | protobuf | BSD-3-Clause | |
 | abseil-cpp | Apache-2.0 | |
 | mpg123 | LGPL-2.1-only | |
+| Sound Open Firmware(sof-bin。`sof-bin` レシピ) | Intel の限定的な特許ライセンス + BSD-3-Clause(`LICENCE.Intel`) | Intel の音声 DSP(Chromebook など)のファームウェアとトポロジ。バイナリのまま再配布できる。https://github.com/thesofproject/sof-bin |
+| alsa-ucm-conf | BSD-3-Clause | 音声コーデックごとの経路の設定 |
 | Linux カーネル | GPL-2.0-only(syscall note つき) | ソースはリリースに添付の `sources.tar` |
 | systemd、bash、tar、gzip など | GPL / LGPL | ソースはリリースに添付の `sources.tar` |
 

@@ -35,10 +35,12 @@ QT_APPLIANCE_GST = " \
 "
 
 # 音は ALSA 直(アプリが機器を占有して中で混ぜる)・USB・カメラ(UVC)・タッチ入力
+# sof-bin: Chromebook(Intel)などの音声 DSP(SOF)のファームウェアとトポロジ。これが無いと音声デバイスが ALSA に現れない。
+# alsa-ucm-conf: コーデックごとの経路の設定(UCM)。SOF のカードは、経路を有効にしないと音が出ないことがある。
 QT_APPLIANCE_BASE = " \
     mesa libdrm libinput \
     fontconfig ttf-dejavu-sans \
-    alsa-utils alsa-plugins \
+    alsa-utils alsa-plugins alsa-ucm-conf sof-bin \
     v4l-utils usbutils evtest \
     kernel-modules \
     tzdata \

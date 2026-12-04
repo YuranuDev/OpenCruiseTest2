@@ -83,6 +83,11 @@ do_install() {
     install -d ${D}${datadir}/opencruise/sounds
     cp -r ${S}/app/resources/sounds/. ${D}${datadir}/opencruise/sounds/
 
+    # リポジトリの coreboot/(起動ロゴ bootlogo.bmp)を、OS の中にもそのまま置く(/usr/share/opencruise/coreboot/)。
+    # coreboot の起動ロゴを変えるときの元データ。実機で取り出して使う(cbfstool でファームウェアの CBFS に入れる)
+    install -d ${D}${datadir}/opencruise/coreboot
+    cp -r ${S}/coreboot/. ${D}${datadir}/opencruise/coreboot/
+
     # 自動起動(systemd)と環境ファイル(タッチパネルなどはここで指定する)
     install -d ${D}${systemd_system_unitdir}
     install -m 0644 ${OC_UNPACK}/opencruise.service ${D}${systemd_system_unitdir}/opencruise.service
