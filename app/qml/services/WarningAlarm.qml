@@ -1,15 +1,21 @@
-// 警告音(ビープ)の鳴らし元(シングルトン)。警告・注意のルール(AlertRules)は、警告になったらここへ登録するだけで、
-// 自分では音を鳴らさない(メーターは AlertRules を通して消音するだけ)。登録が 1 つ以上あり、確認(消音)されていないものがある間だけ、一定の間隔で beep() を出す。
-// 音は Main.qml が beep() を受けて systemSound.play("alert") で鳴らす(鳴らす場所は 1 か所だけ)。
-// 複数のウィジェットが同時に警告しても、ビープは 1 つのリズムで鳴り、重ならない。
+// 警告音の鳴らし元(シングルトン)。警告・注意のルール(AlertRules)は、警告になったらここへ登録するだけで、
+// 自分では音を鳴らさない(メーターは AlertRules を通して消音するだけ)。
+// 音は Main.qml が受けて、systemSound で鳴らす(鳴らす場所は 1 か所だけ)。
+//   続けて鳴らす警告(raise): 登録が 1 つ以上あり、鳴らす(確認されていない・消音できない)ものがある間だけ鳴らす。
+//       いちばん新しいもののプロファイル(topProfile)を、Main.qml が systemSound.alertProfile へ流し、audibleCount を alertActive へ流す。
+//       間をあけて繰り返すか・ずっと鳴らすかは、そのプロファイルの loop(SystemSound が鳴らす)
+//   1 クールだけ(shot / caution): 合図(alertShot / cautionBeep)を Main.qml が受けて、systemSound.playCue で鳴らす
+// 複数のウィジェットが同時に警告しても、鳴らすのは 1 つのリズム(いちばん新しい警告のもの)で、重ならない。
 //
-//   WarningAlarm.raise(key, title, group, sound)  警告を登録する(key はウィジェットごとに一意。同じ key は 1 件)。
+// 音のプロファイル(profile): 警告・注意のルールごとの音の指定(項目は systemSound の説明のとおり。
+//   { category, sound, synth, count, gapMs, loop, intervalMs }。無い項目は 設定 > 音 > 効果音 のとおり)
+//
+//   WarningAlarm.raise(key, title, group, profile, ackable)  続けて鳴らす警告を登録する(key はウィジェットごとに一意。同じ key は 1 件)。
 //                                   group は同じ種類のウィジェットの範囲(メーターは "gauge:<計測値>")。
-//                                   同じ範囲に消音中の警告があれば、新しい警告も消音で始める。
-//                                   sound はその警告だけの音の id(systemSound.soundOptions("alert") の id。空 = 設定どおり)。
-//                                   複数の警告が鳴っているときは、いちばん新しい警告の音で鳴らす(topSound)
-//   WarningAlarm.shot(sound)        警告音を 1 クールだけ鳴らす(消音するまで鳴らす警告とは別。登録も消音も無い)。
-//                                   「一定間隔で鳴らす」「アプリ開始時に鳴らす」ルール(AlertRules の beepMode)が使う
+//                                   ackable(既定 true): 確認(消音)で止められるか。false なら、clear されるまで鳴らす(消音の数にも入らない)。
+//                                   同じ範囲に消音中の警告があれば、新しい警告も消音で始める(ackable のものだけ)。
+//   WarningAlarm.shot(profile)      警告音を 1 クールだけ鳴らす(登録も消音も無い)。「出たとき」「アプリ開始時」のルールが使う
+//   WarningAlarm.caution(profile)   注意音を 1 クールだけ鳴らす(続けて来ても SystemSound が間引く)
 //   WarningAlarm.clear(key)         警告が解除された・ウィジェットが消えた
 //   WarningAlarm.acknowledge(key)   確認した(タップ)。その警告が解除されるまで、その分のビープは止める。
 //                                   同じ範囲(group)の警告もまとめて確認済みにする(操作のリンク)
@@ -32,44 +38,41 @@ import QtQuick
 QtObject {
     id: alarm
 
-    /// ビープの間隔(ms)。Main.qml が設定(systemSound.alertInterval)を流し込む
-    property int interval: 1400
-    /// true なら「ずっと鳴らす」: beep() は出さず、鳴らしている警告がある間(soundingCount > 0)ずっと鳴らしてもらう
-    /// (Main.qml が soundingCount を systemSound.alertActive へ流し、SystemSound がループ再生する)
-    property bool continuous: false
     /// 登録が変わるたびに増える(QML の束縛が isSounding などを読み直すため)
     property int revision: 0
-    /// 鳴らしている(確認されていない)警告の数。同じ種類のメーター(group が同じ)はいくつあっても 1 件と数える
+    /// 消音できる警告のうち、鳴らしている(確認されていない)ものの数。消音の表示に使う。
+    /// 同じ種類のメーター(group が同じ)はいくつあっても 1 件と数える
     property int soundingCount: 0
     /// 鳴らしている警告の名前(新しい順)
     property var soundingTitles: []
-    /// 鳴らしている警告のうち、いちばん新しいものの音の id(空 = 設定どおり)。Main.qml が systemSound.alertSound へ流す
-    property string topSound: ""
+    /// 音を鳴らす警告(消音できないものを含む。消音されたものは除く)の数。Main.qml が systemSound.alertActive へ流す
+    property int audibleCount: 0
+    /// 音を鳴らす警告のうち、いちばん新しいものの音のプロファイル(空 = すべて設定どおり)。Main.qml が systemSound.alertProfile へ流す
+    property var topProfile: ({})
 
-    /// key → { title, acked }
+    /// key → { title, acked, at, group, profile, ackable }
     property var entries: ({})
 
-    /// ビープを 1 回鳴らす合図(Main.qml が受けて鳴らす)
-    signal beep()
-    /// 注意音を 1 回鳴らす合図(Main.qml が受けて鳴らす。続けて来ても SystemSound が間引く)。sound はその注意だけの音の id(空 = 設定どおり)
-    signal cautionBeep(string sound)
-    /// 警告音を 1 クール鳴らす合図(Main.qml が受けて鳴らす)。sound はそのルールだけの音の id(空 = 設定どおり)
-    signal alertShot(string sound)
-    function shot(sound) { alertShot(sound || "") }
-    /// 注意値を超えたときに呼ぶ(注意音を 1 回)。sound はそのルールだけの音の id(省くと設定どおり)
-    function caution(sound) { cautionBeep(sound || "") }
+    /// 注意音を 1 クール鳴らす合図(Main.qml が受けて鳴らす。続けて来ても SystemSound が間引く)。profile はそのルールだけの音の指定
+    signal cautionBeep(var profile)
+    /// 警告音を 1 クール鳴らす合図(Main.qml が受けて鳴らす)。profile はそのルールだけの音の指定
+    signal alertShot(var profile)
+    function shot(profile) { alertShot(profile || {}) }
+    /// 注意値を超えたときに呼ぶ(注意音を 1 クール)。profile はそのルールだけの音の指定(省くと設定どおり)
+    function caution(profile) { cautionBeep(profile || {}) }
 
-    function raise(key, title, group, sound) {
+    function raise(key, title, group, profile, ackable) {
         if (key === "" || entries[key] !== undefined) return
         const g = group || ""
+        const canAck = ackable !== false
         // 同じ範囲で消音中の警告があれば、これも消音で始める(片方だけ鳴り続けないように)
         let acked = false
-        if (g !== "") {
+        if (g !== "" && canAck) {
             for (const k in entries) {
-                if (entries[k].group === g && entries[k].acked) { acked = true; break }
+                if (entries[k].group === g && entries[k].ackable && entries[k].acked) { acked = true; break }
             }
         }
-        entries[key] = { title: title || "", acked: acked, at: Date.now(), group: g, sound: sound || "" }
+        entries[key] = { title: title || "", acked: acked, at: Date.now(), group: g, profile: profile || {}, ackable: canAck }
         update()
     }
     function clear(key) {
@@ -83,19 +86,19 @@ QtObject {
         let changed = false
         for (const k in entries) {
             const x = entries[k]
-            if (!x.acked && (k === key || (e.group !== "" && x.group === e.group))) { x.acked = true; changed = true }
+            if (x.ackable && !x.acked && (k === key || (e.group !== "" && x.group === e.group))) { x.acked = true; changed = true }
         }
         if (changed) update()
     }
     function acknowledgeAll() {
         let changed = false
         for (const k in entries) {
-            if (!entries[k].acked) { entries[k].acked = true; changed = true }
+            if (entries[k].ackable && !entries[k].acked) { entries[k].acked = true; changed = true }
         }
         if (changed) update()
     }
     function isActive(key) { return entries[key] !== undefined }
-    function isSounding(key) { const e = entries[key]; return e !== undefined && !e.acked }
+    function isSounding(key) { const e = entries[key]; return e !== undefined && e.ackable && !e.acked }
 
     // ---- ポップアップ通知を出すウィジェット(範囲ごとに 1 つ) ----
     /// group → [key](登録順。先頭が通知を出す)
@@ -205,10 +208,14 @@ QtObject {
 
     function update() {
         const list = []
+        const audible = []
         for (const k in entries) {
-            if (!entries[k].acked) list.push(entries[k])
+            const e = entries[k]
+            if (e.ackable && !e.acked) list.push(e)
+            if (!e.ackable || !e.acked) audible.push(e)
         }
         list.sort((a, b) => b.at - a.at)
+        audible.sort((a, b) => b.at - a.at)
         // 同じ種類のメーターは 1 件にまとめる(新しいものを残す)
         const seen = {}
         const unique = list.filter(e => {
@@ -218,16 +225,10 @@ QtObject {
             return true
         })
         soundingTitles = unique.map(e => e.title)
-        topSound = unique.length > 0 ? (unique[0].sound || "") : ""
         soundingCount = unique.length
+        // 鳴らすのは、いちばん新しい警告のプロファイル。プロファイル → 数の順に変える(Main.qml が alertProfile を先に流してから alertActive を流すため)
+        topProfile = audible.length > 0 ? audible[0].profile : ({})
+        audibleCount = audible.length
         ++revision
-    }
-
-    property Timer ticker: Timer {
-        interval: alarm.interval
-        repeat: true
-        running: alarm.soundingCount > 0 && !alarm.continuous
-        triggeredOnStart: true   // 最初の警告ではすぐ鳴らす。2 件目以降は今のリズムに合わせる
-        onTriggered: alarm.beep()
     }
 }

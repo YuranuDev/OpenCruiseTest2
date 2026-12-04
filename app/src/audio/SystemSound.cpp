@@ -11,6 +11,7 @@
 #include <QFileInfo>
 #include <QGuiApplication>
 #include <QMouseEvent>
+#include <QSet>
 #include <QSettings>
 #include <QStandardPaths>
 #include <QTouchEvent>
@@ -48,12 +49,17 @@ struct SynthParam {
 };
 constexpr SynthParam kSynthParams[] = {
     {"waveform", 0, 3, 0, 0},       {"frequency", 200, 6000, 2000, 1500}, {"frequency2", 0, 6000, 0, 0},
-    {"pulses", 1, 8, 2, 1},         {"pulseMs", 20, 1000, 90, 140},       {"gapMs", 0, 1000, 70, 60},
+    {"pulses", 1, 16, 2, 1},        {"pulseMs", 20, 1000, 90, 140},       {"gapMs", 0, 1000, 70, 60},
     {"fadeMs", 0, 50, 4, 6},        {"volume", 10, 100, 80, 70},
 };
-constexpr int kIntervalMin = 300;
+constexpr int kIntervalMin = 300;       ///< 既定の「繰り返す間」(設定 > 音)の範囲[ms]
 constexpr int kIntervalMax = 10000;
 constexpr int kIntervalDefault = 1400;
+constexpr int kRuleIntervalMin = 100;   ///< ルールごとの「繰り返す間」の範囲[ms](「1 分ごと」などもできるよう、上限は 1 時間)
+constexpr int kRuleIntervalMax = 3600000;
+constexpr int kCountMax = 16;           ///< 1 クールの回数の上限
+constexpr int kGapMax = 3000;           ///< 回数の間の上限[ms]
+constexpr int kCueCacheMax = 24;        ///< 作った 1 クール分の音を覚えておく数(多くなったら古い WAV から消す)
 constexpr int kSampleRate = 44100;
 
 const SynthParam *findParam(const QString &key) {
@@ -84,6 +90,81 @@ bool writeWav(const QString &path, const QByteArray &pcm) {
     head += "fmt " + u32(16) + u16(1) + u16(1) + u32(kSampleRate) + u32(kSampleRate * 2) + u16(2) + u16(16);
     head += "data" + u32(pcm.size());
     return file.write(head) == head.size() && file.write(pcm) == pcm.size();
+}
+
+/** @brief fmt チャンクの中身(16 バイト)と PCM のデータから WAV ファイルを書く(読み込んだ WAV と同じ形式で並べ直すとき)。 */
+bool writeWavRaw(const QString &path, const QByteArray &fmt16, const QByteArray &pcm) {
+    QFile file(path);
+    if (fmt16.size() != 16 || !file.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+        return false;
+    }
+    const auto u32 = [](quint32 v) {
+        const char b[4] = {char(v & 0xff), char((v >> 8) & 0xff), char((v >> 16) & 0xff), char((v >> 24) & 0xff)};
+        return QByteArray(b, 4);
+    };
+    QByteArray head;
+    head += "RIFF" + u32(36 + pcm.size()) + "WAVE";
+    head += "fmt " + u32(16) + fmt16;
+    head += "data" + u32(pcm.size());
+    return file.write(head) == head.size() && file.write(pcm) == pcm.size();
+}
+
+/// 読み込んだ WAV(長さを知る・回数ぶん並べるため)
+struct WavInfo {
+    bool valid = false;     ///< fmt と data が読めた(長さがわかる)
+    bool tileable = false;  ///< 整数 PCM(16 / 24 / 32 bit)で、回数ぶん並べられる
+    quint32 sampleRate = 0;
+    quint32 byteRate = 0;
+    quint16 blockAlign = 0;
+    QByteArray fmt;         ///< fmt チャンクの先頭 16 バイト
+    QByteArray data;        ///< PCM のデータ
+    int durationMs = 0;
+};
+
+/// URL のファイルの場所(qrc: はリソースの場所)
+QString pathOfUrl(const QUrl &url) {
+    return url.scheme() == QLatin1String("qrc") ? QLatin1Char(':') + url.path() : url.toLocalFile();
+}
+
+WavInfo readWav(const QUrl &url) {
+    WavInfo w;
+    QFile file(pathOfUrl(url));
+    if (!file.open(QIODevice::ReadOnly)) {
+        return w;
+    }
+    const QByteArray b = file.readAll();
+    if (b.size() < 12 || b.mid(0, 4) != "RIFF" || b.mid(8, 4) != "WAVE") {
+        return w;
+    }
+    const auto u16 = [&b](qint64 o) { return quint16(quint8(b[o]) | (quint8(b[o + 1]) << 8)); };
+    const auto u32 = [&b](qint64 o) {
+        return quint32(quint8(b[o])) | (quint32(quint8(b[o + 1])) << 8) | (quint32(quint8(b[o + 2])) << 16) | (quint32(quint8(b[o + 3])) << 24);
+    };
+    quint16 tag = 0;
+    quint16 bits = 0;
+    for (qint64 pos = 12; pos + 8 <= b.size();) {
+        const QByteArray id = b.mid(pos, 4);
+        const qint64 size = u32(pos + 4);
+        const qint64 body = pos + 8;
+        const qint64 n = std::min<qint64>(size, b.size() - body);
+        if (id == "fmt " && n >= 16) {
+            tag = u16(body);
+            w.sampleRate = u32(body + 4);
+            w.byteRate = u32(body + 8);
+            w.blockAlign = u16(body + 12);
+            bits = u16(body + 14);
+            w.fmt = b.mid(body, 16);
+        } else if (id == "data") {
+            w.data = b.mid(body, n);
+        }
+        pos = body + size + (size & 1);
+    }
+    w.valid = w.fmt.size() == 16 && w.byteRate > 0 && !w.data.isEmpty();
+    if (w.valid) {
+        w.durationMs = int(qint64(w.data.size()) * 1000 / w.byteRate);
+        w.tileable = tag == 1 && (bits == 16 || bits == 24 || bits == 32) && w.blockAlign > 0 && w.sampleRate > 0;
+    }
+    return w;
 }
 
 QSettings openStore() {
@@ -215,8 +296,12 @@ SystemSound::SystemSound(AudioSettings *settings, QObject *parent)
         QDir().mkpath(userSoundDirectory() + QLatin1Char('/') + category);
     }
     loadSynth();
-    rebuildSynth(kAlert);
-    rebuildSynth(kCaution);
+    alertTimer_.setSingleShot(true);
+    connect(&alertTimer_, &QTimer::timeout, this, [this]() {
+        if (alertCycling_) {
+            playAlertCool();
+        }
+    });
     log::info("AUDIO", QStringLiteral("sound folders: bundled=%1 / user=%2")
                            .arg(builtinSoundDirectory().isEmpty() ? QStringLiteral("(not found)") : builtinSoundDirectory(),
                                 userSoundDirectory()));
@@ -339,21 +424,14 @@ void SystemSound::setSelectedSound(const QString &category, const QString &id) {
         return;
     }
     openStore().setValue(QStringLiteral("sound/") + category, id);
-    loadCategory(category);
+    refreshChannels(category);
     applySettings();
     ++revision_;
     emit soundsChanged();
 }
 
 QUrl SystemSound::urlFor(const QString &category, const QString &id) const {
-    if (id == kSynthId) {
-        const QString &path = category == kCaution ? cautionSynthPath_ : synthPath_;
-        if (hasSynth(category) && !path.isEmpty() && QFileInfo::exists(path)) {
-            return QUrl::fromLocalFile(path);
-        }
-        return {};
-    }
-    if (id.startsWith(kBuiltinPrefix)) {
+    if (id.startsWith(kBuiltinPrefix)) {   // 電子音(synth)はファイルが無い。cueFor が WAV を作る
         const QString file = id.mid(kBuiltinPrefix.size());
         const QString builtin = builtinSoundDirectory();
         const QString path = builtin + QLatin1Char('/') + category + QLatin1Char('/') + file;
@@ -372,29 +450,186 @@ QUrl SystemSound::urlFor(const QString &category, const QString &id) const {
     return {};
 }
 
-QString SystemSound::effectiveSound(const QString &category) const {
-    // ルール別の音は警告音・注意音だけ。空なら設定「効果音」で選んだ音
-    if (category == kAlert && alertShotActive_) {
-        return alertShotSound_.isEmpty() ? selectedSound(category) : alertShotSound_;   // playAlertOnce の音
+QVariantMap SystemSound::profileOf(const QString &category) const {
+    if (category == kAlert) {
+        return alertShotActive_ ? shotProfile_ : alertProfile_;
     }
-    if (category == kAlert && !alertSound_.isEmpty()) {
-        return alertSound_;
+    if (category == kCaution) {
+        return cautionProfile_;
     }
-    if (category == kCaution && !cautionSound_.isEmpty()) {
-        return cautionSound_;
+    return {};
+}
+
+QString SystemSound::soundCategoryOf(const QString &channel) const {
+    if (channel == kAlert) {
+        // 警告の再生器は、続けて鳴らす警告なら注意音の一覧から選んだ音も鳴らす(注意のルールの「出ている間鳴らす」)
+        return !alertShotActive_ && alertProfile_.value(QStringLiteral("category")).toString() == kCaution ? kCaution : kAlert;
     }
-    return selectedSound(category);
+    return channel;
+}
+
+QVariantMap SystemSound::synthParamsFor(const QString &category, const QVariantMap &profile) const {
+    QVariantMap params = category == kCaution ? cautionSynth_ : synth_;
+    const QVariantMap over = profile.value(QStringLiteral("synth")).toMap();
+    for (const SynthParam &p : kSynthParams) {
+        const QString key = QLatin1String(p.key);
+        if (over.contains(key)) {
+            params.insert(key, std::clamp(over.value(key).toInt(), p.min, p.max));
+        }
+    }
+    // 1 クールの回数・間は、電子音では「音の数」「音と音の間」
+    if (profile.contains(QStringLiteral("count"))) {
+        params.insert(QStringLiteral("pulses"), std::clamp(profile.value(QStringLiteral("count")).toInt(), findParam(QStringLiteral("pulses"))->min, findParam(QStringLiteral("pulses"))->max));
+    }
+    if (profile.contains(QStringLiteral("gapMs"))) {
+        params.insert(QStringLiteral("gapMs"), std::clamp(profile.value(QStringLiteral("gapMs")).toInt(), findParam(QStringLiteral("gapMs"))->min, findParam(QStringLiteral("gapMs"))->max));
+    }
+    return params;
+}
+
+SystemSound::Cue SystemSound::cueFor(const QString &category, const QVariantMap &profile, bool seamless) {
+    QString id = profile.value(QStringLiteral("sound")).toString();
+    if (id.isEmpty()) {
+        id = selectedSound(category);
+    }
+    if (id == kNone || !isCategory(category)) {
+        return {};
+    }
+    const auto remember = [this](const QString &key, const Cue &cue) {
+        cueCache_.insert(key, cue);
+        cueOrder_.removeAll(key);
+        cueOrder_.append(key);
+        trimCueCache();
+        return cue;
+    };
+    const QString dir = QStandardPaths::writableLocation(QStandardPaths::CacheLocation);
+    static int serial = 0;
+
+    if (id == kSynthId) {
+        if (!hasSynth(category)) {
+            return {};
+        }
+        const QVariantMap params = synthParamsFor(category, profile);
+        QString key = QStringLiteral("synth|") + category + (seamless ? QStringLiteral("|s|") : QStringLiteral("|n|"));
+        for (const SynthParam &p : kSynthParams) {
+            key += QString::number(params.value(QLatin1String(p.key)).toInt()) + QLatin1Char(',');
+        }
+        const auto hit = cueCache_.constFind(key);
+        if (hit != cueCache_.constEnd() && QFileInfo::exists(hit->url.toLocalFile())) {
+            return *hit;
+        }
+        const QByteArray pcm = synthPcm(params, seamless);
+        QDir().mkpath(dir);
+        const QString path = dir + QStringLiteral("/cue-%1.wav").arg(++serial);
+        if (!writeWav(path, pcm)) {
+            log::warn("AUDIO", QStringLiteral("cannot write the synthesized sound: ") + path);
+            return {};
+        }
+        Cue cue;
+        cue.url = QUrl::fromLocalFile(path);
+        cue.durationMs = int(qint64(pcm.size() / 2) * 1000 / kSampleRate);
+        return remember(key, cue);
+    }
+
+    // WAV(MP3)のファイル。選んでいたファイルが消えているときは、既定の音に戻す(設定はそのまま。ファイルが戻れば次回から使う)
+    QUrl src = urlFor(category, id);
+    if (src.isEmpty()) {
+        log::warn("AUDIO", QStringLiteral("sound effect not found (%1: %2); using the default").arg(category, id));
+        src = urlFor(category, kBuiltinPrefix + defaultFile(category));
+    }
+    if (src.isEmpty()) {
+        return {};
+    }
+    const CueSetting setting = cueSettings_.value(category);
+    const int count = std::clamp(profile.contains(QStringLiteral("count")) ? profile.value(QStringLiteral("count")).toInt() : setting.count, 1, kCountMax);
+    const int gap = std::clamp(profile.contains(QStringLiteral("gapMs")) ? profile.value(QStringLiteral("gapMs")).toInt() : setting.gapMs, 0, kGapMax);
+    const QString key = QStringLiteral("file|%1|%2|%3").arg(src.toString()).arg(count).arg(count > 1 ? gap : 0);
+    const auto hit = cueCache_.constFind(key);
+    if (hit != cueCache_.constEnd() && (hit->url == src || QFileInfo::exists(hit->url.toLocalFile()))) {
+        return *hit;
+    }
+    const WavInfo wav = readWav(src);
+    Cue cue;
+    cue.url = src;
+    cue.durationMs = wav.valid ? wav.durationMs : 0;
+    if (count > 1) {
+        bool made = false;
+        if (wav.tileable) {
+            // 回数ぶん並べた WAV を作る(音と音の間は無音)
+            const qint64 gapBytes = qint64(wav.sampleRate) * gap / 1000 * wav.blockAlign;
+            QByteArray pcm;
+            pcm.reserve(int(wav.data.size() * count + gapBytes * (count - 1)));
+            for (int i = 0; i < count; ++i) {
+                pcm += wav.data;
+                if (i < count - 1) {
+                    pcm.append(QByteArray(int(gapBytes), '\0'));
+                }
+            }
+            QDir().mkpath(dir);
+            const QString path = dir + QStringLiteral("/cue-%1.wav").arg(++serial);
+            if (writeWavRaw(path, wav.fmt, pcm)) {
+                cue.url = QUrl::fromLocalFile(path);
+                cue.durationMs = int(qint64(pcm.size()) * 1000 / wav.byteRate);
+                made = true;
+            }
+        }
+        if (!made) {
+            // 並べられない形式(MP3 など)は、回数ぶん繰り返すだけ(間は入らない)
+            cue.loops = count;
+            cue.durationMs *= count;
+        }
+    }
+    return remember(key, cue);
+}
+
+void SystemSound::trimCueCache() {
+    // 読み込み中・試聴中の WAV は消さない
+    QSet<QUrl> inUse;
+    for (const QUrl &url : std::as_const(loadedUrl_)) {
+        inUse.insert(url);
+    }
+    inUse.insert(previewUrl_);
+    const QString dir = QStandardPaths::writableLocation(QStandardPaths::CacheLocation);
+    for (int i = 0; i < cueOrder_.size() && cueOrder_.size() > kCueCacheMax;) {
+        const QString key = cueOrder_.at(i);
+        const Cue cue = cueCache_.value(key);
+        if (inUse.contains(cue.url)) {
+            ++i;
+            continue;
+        }
+        cueOrder_.removeAt(i);
+        cueCache_.remove(key);
+        const QString path = cue.url.toLocalFile();
+        if (!path.isEmpty() && path.startsWith(dir)) {
+            // 再生器の読み込みのあとで消す(再生用のスレッドの順番に合わせる)
+            onAudio([path]() { QFile::remove(path); });
+        }
+    }
+}
+
+bool SystemSound::alertLoopContinuous() const {
+    const QString loop = alertProfile_.value(QStringLiteral("loop")).toString();
+    return loop == QLatin1String("continuous") || (loop != QLatin1String("interval") && alertContinuous_);
+}
+
+int SystemSound::alertLoopIntervalMs() const {
+    const int ms = alertProfile_.value(QStringLiteral("intervalMs")).toInt();
+    return ms > 0 ? std::clamp(ms, kRuleIntervalMin, kRuleIntervalMax) : alertInterval_;
 }
 
 void SystemSound::loadCategory(const QString &category) {
-    const QString id = effectiveSound(category);
-    const bool muted = id == kNone;
-    QUrl url = muted ? QUrl() : urlFor(category, id);
-    if (!muted && url.isEmpty()) {
-        // 選んでいたファイルが消えている: 既定の音に戻す(設定はそのまま。ファイルが戻れば次回から使う)
-        log::warn("AUDIO", QStringLiteral("sound effect not found (%1: %2); using the default").arg(category, id));
-        url = urlFor(category, kBuiltinPrefix + defaultFile(category));
+    // category は再生器(チャンネル)の名前。警告の再生器は、続けて鳴らす警告のときは注意音の一覧の音も読み込む
+    const QString soundCategory = soundCategoryOf(category);
+    const bool seamless = category == kAlert && !alertShotActive_ && alertActive_ && alertLoopContinuous();
+    const Cue cue = cueFor(soundCategory, profileOf(category), seamless);
+    const bool muted = cue.url.isEmpty();
+    QUrl url = cue.url;
+    if (category == kAlert) {
+        alertDirty_ = false;
+        alertCueMs_ = cue.durationMs;
+        alertCueLoops_ = cue.loops;
     }
+    loadedUrl_.insert(category, url);
     // 起動音に MP3 を選んだときは QMediaPlayer で鳴らす(QSoundEffect は WAV しか読めない)
     if (category == QStringLiteral("start")) {
         startUsesPlayer_ = !muted && isMp3(url);
@@ -403,6 +638,7 @@ void SystemSound::loadCategory(const QString &category) {
             startPlayer_.stop();
             startPlayer_.setSource(playerUrl);
         }
+        startPlayer_.setLoops(cue.loops);
         if (startUsesPlayer_) {
             url = QUrl();   // WAV 用の再生器は空にしておく
         }
@@ -410,18 +646,23 @@ void SystemSound::loadCategory(const QString &category) {
     SoundEffect *effect = effectOf(category);
     bool *pending = &pendingOf(category);
     mutedOf(category) = muted;
-    onAudio([effect, pending, url]() {
+    const int loops = cue.loops;
+    onAudio([effect, pending, url, loops]() {
         *pending = false;
+        effect->setLoopCount(loops);
         if (effect->source() != url) {
             effect->setSource(url);
         }
     });
-    if (category == QStringLiteral("alert") && alertLooping_) {
-        alertLooping_ = false; // ずっと鳴らしている途中で音を変えたら、新しい音で鳴らし直す
-        onAudio([this]() { alert_->setLoopCount(1); });
-        updateAlertLoop();
-    } else if (category == QStringLiteral("alert")) {
-        updateAlertLoop();
+}
+
+void SystemSound::refreshChannels(const QString &category) {
+    // 続けて鳴らしている警告の再生器は、この音の一覧から鳴らしているなら、読み込み直して鳴らし直す
+    if (category == kAlert || (category == kCaution && soundCategoryOf(kAlert) == kCaution)) {
+        reloadAlert();
+    }
+    if (category != kAlert) {
+        loadCategory(category);
     }
 }
 
@@ -456,27 +697,34 @@ bool &SystemSound::mutedOf(const QString &category) {
 }
 
 void SystemSound::preview(const QString &category, const QString &id) {
-    if (id == kNone || !isCategory(category)) {
-        onAudio([this]() { preview_->stop(); });
-        previewPlayer_.stop();
-        return;
-    }
-    const QUrl url = urlFor(category, id);
-    if (url.isEmpty()) {
-        return;
-    }
+    previewCue(category, QVariantMap{{QStringLiteral("sound"), id}});
+}
+
+void SystemSound::previewCue(const QString &category, const QVariantMap &profile) {
     onAudio([this]() { preview_->stop(); });
     previewPlayer_.stop();
-    if (isMp3(url)) {
+    if (!isCategory(category)) {
+        return;
+    }
+    const Cue cue = cueFor(category, profile, false);   // 試聴は、ずっと鳴らす指定でも 1 クールだけ
+    if (cue.url.isEmpty()) {
+        return;   // 「なし」
+    }
+    previewUrl_ = cue.url;
+    if (isMp3(cue.url)) {
         // MP3 は QMediaPlayer で試聴する
-        if (previewPlayer_.source() != url) {
-            previewPlayer_.setSource(url);
+        if (previewPlayer_.source() != cue.url) {
+            previewPlayer_.setSource(cue.url);
         }
+        previewPlayer_.setLoops(cue.loops);
         previewPlayer_.setPosition(0);
         previewPlayer_.play();
         return;
     }
-    onAudio([this, url]() {
+    const QUrl url = cue.url;
+    const int loops = cue.loops;
+    onAudio([this, url, loops]() {
+        preview_->setLoopCount(loops);
         if (preview_->source() != url) {
             preview_->setSource(url);
         }
@@ -484,9 +732,86 @@ void SystemSound::preview(const QString &category, const QString &id) {
     });
 }
 
+QVariantMap SystemSound::resolvedCue(const QString &category, const QVariantMap &profile) {
+    QString id = profile.value(QStringLiteral("sound")).toString();
+    if (id.isEmpty()) {
+        id = selectedSound(category);
+    }
+    const bool isSynth = id == kSynthId && hasSynth(category);
+    const QVariantMap params = hasSynth(category) ? synthParamsFor(category, profile) : QVariantMap();
+    const CueSetting setting = cueSettings_.value(category);
+    const QString loop = profile.value(QStringLiteral("loop")).toString();
+    const int interval = profile.value(QStringLiteral("intervalMs")).toInt();
+    QVariantMap out;
+    out.insert(QStringLiteral("sound"), id);
+    out.insert(QStringLiteral("isSynth"), isSynth);
+    out.insert(QStringLiteral("synth"), params);
+    out.insert(QStringLiteral("count"), isSynth ? params.value(QStringLiteral("pulses")).toInt()
+                                                 : std::clamp(profile.contains(QStringLiteral("count")) ? profile.value(QStringLiteral("count")).toInt() : setting.count, 1, kCountMax));
+    out.insert(QStringLiteral("gapMs"), isSynth ? params.value(QStringLiteral("gapMs")).toInt()
+                                                 : std::clamp(profile.contains(QStringLiteral("gapMs")) ? profile.value(QStringLiteral("gapMs")).toInt() : setting.gapMs, 0, kGapMax));
+    out.insert(QStringLiteral("loop"), loop == QLatin1String("continuous") || (loop != QLatin1String("interval") && alertContinuous_)
+                                           ? QStringLiteral("continuous") : QStringLiteral("interval"));
+    out.insert(QStringLiteral("intervalMs"), interval > 0 ? std::clamp(interval, kRuleIntervalMin, kRuleIntervalMax) : alertInterval_);
+    out.insert(QStringLiteral("durationMs"), cueFor(category, profile, false).durationMs);
+    return out;
+}
+
+int SystemSound::soundCount(const QString &category) const {
+    return cueSettings_.value(category).count;
+}
+
+void SystemSound::setSoundCount(const QString &category, int count) {
+    if (!isCategory(category)) {
+        return;
+    }
+    count = std::clamp(count, 1, kCountMax);
+    if (cueSettings_.value(category).count == count) {
+        return;
+    }
+    cueSettings_[category].count = count;
+    openStore().setValue(QStringLiteral("sound/count/") + category, count);
+    refreshChannels(category);
+    ++revision_;
+    emit soundsChanged();
+}
+
+int SystemSound::soundGapMs(const QString &category) const {
+    return cueSettings_.value(category).gapMs;
+}
+
+void SystemSound::setSoundGapMs(const QString &category, int ms) {
+    if (!isCategory(category)) {
+        return;
+    }
+    ms = std::clamp(ms, 0, kGapMax);
+    if (cueSettings_.value(category).gapMs == ms) {
+        return;
+    }
+    cueSettings_[category].gapMs = ms;
+    openStore().setValue(QStringLiteral("sound/gapMs/") + category, ms);
+    refreshChannels(category);
+    ++revision_;
+    emit soundsChanged();
+}
+
 void SystemSound::rescan() {
+    // ファイルが入れ替わったかもしれないので、並べ直した音も作り直す(いま読み込んでいるものは、読み込み直したあとに消える)
+    const QStringList keys = cueOrder_;
+    cueOrder_.clear();
+    const QString dir = QStandardPaths::writableLocation(QStandardPaths::CacheLocation);
+    for (const QString &key : keys) {
+        const QString path = cueCache_.take(key).url.toLocalFile();
+        if (!path.isEmpty() && path.startsWith(dir)) {
+            onAudio([path]() { QFile::remove(path); });
+        }
+    }
     for (const QString &category : kCategories) {
-        loadCategory(category);
+        if (category == kAlert) {
+            reloadAlert();
+        } else {
+            loadCategory(category);
+        }
     }
     ++revision_;
     emit soundsChanged();
@@ -502,9 +827,19 @@ void SystemSound::loadSynth() {
     alertInterval_ = std::clamp(store.value(QStringLiteral("sound/alertInterval"), kIntervalDefault).toInt(),
                                 kIntervalMin, kIntervalMax);
     alertContinuous_ = store.value(QStringLiteral("sound/alertContinuous"), false).toBool();
-    // 前回の起動で作った合成音の WAV を消しておく
+    // カテゴリごとの 1 クールの回数・間(WAV の分。電子音は音の数・音と音の間を使う)
+    const std::pair<const char *, int> defaultGaps[] = {{"click", 60}, {"start", 300}, {"alert", 150}, {"caution", 150}};
+    for (const auto &[name, gap] : defaultGaps) {
+        const QString category = QLatin1String(name);
+        CueSetting setting;
+        setting.count = std::clamp(store.value(QStringLiteral("sound/count/") + category, 1).toInt(), 1, kCountMax);
+        setting.gapMs = std::clamp(store.value(QStringLiteral("sound/gapMs/") + category, gap).toInt(), 0, kGapMax);
+        cueSettings_.insert(category, setting);
+    }
+    // 前回の起動で作った合成音・並べた音の WAV を消しておく
     const QString dir = QStandardPaths::writableLocation(QStandardPaths::CacheLocation);
-    for (const QString &file : QDir(dir).entryList({QStringLiteral("alert-synth-*.wav"), QStringLiteral("caution-synth-*.wav")}, QDir::Files)) {
+    for (const QString &file : QDir(dir).entryList({QStringLiteral("alert-synth-*.wav"), QStringLiteral("caution-synth-*.wav"),
+                                                    QStringLiteral("cue-*.wav")}, QDir::Files)) {
         QFile::remove(dir + QLatin1Char('/') + file);
     }
 }
@@ -515,38 +850,6 @@ int SystemSound::synthLengthMs() const {
 
 int SystemSound::cautionSynthLengthMs() const {
     return synthLengthOf(cautionSynth_);
-}
-
-void SystemSound::rebuildSynth(const QString &category) {
-    if (!hasSynth(category)) {
-        return;
-    }
-    const bool caution = category == kCaution;
-    // 「ずっと鳴らす」は警告音だけ(注意音は 1 回だけ鳴らす)
-    const QByteArray pcm = synthPcm(caution ? cautionSynth_ : synth_, !caution && alertContinuous_);
-
-    const QString dir = QStandardPaths::writableLocation(QStandardPaths::CacheLocation);
-    QDir().mkpath(dir);
-    const QString path = dir + QStringLiteral("/%1-synth-%2.wav").arg(category).arg(++synthSerial_);
-    if (!writeWav(path, pcm)) {
-        log::warn("AUDIO", QStringLiteral("cannot write the synthesized sound: ") + path);
-        return;
-    }
-    QString &current = caution ? cautionSynthPath_ : synthPath_;
-    const QString old = current;
-    current = path;
-    if (effectiveSound(category) == kSynthId) {
-        loadCategory(category);
-    }
-    if (!old.isEmpty()) {
-        // 前の合成音のファイルを消す(試聴中でなければ)。再生器を見るので、再生用のスレッドで
-        onAudio([this, old]() {
-            const QUrl oldUrl = QUrl::fromLocalFile(old);
-            if (preview_->source() != oldUrl && alert_->source() != oldUrl && caution_->source() != oldUrl) {
-                QFile::remove(old);
-            }
-        });
-    }
 }
 
 void SystemSound::setSynthValue(const QString &key, const QVariant &value) {
@@ -565,7 +868,7 @@ void SystemSound::setSynthValueFor(const QString &category, const QString &key, 
     }
     params.insert(key, v);
     openStore().setValue(synthKey(category, key), v);
-    rebuildSynth(category);
+    refreshChannels(category);
     applySettings();
     emit synthChanged();
 }
@@ -628,11 +931,8 @@ void SystemSound::applySynthPresetFor(const QString &category, const QString &na
         alertContinuous_ = p->continuous;
         store.setValue(QStringLiteral("sound/alertContinuous"), alertContinuous_);
     }
-    rebuildSynth(category);
+    refreshChannels(category);
     applySettings();
-    if (!caution) {
-        updateAlertLoop();
-    }
     emit synthChanged();
 }
 
@@ -641,17 +941,7 @@ void SystemSound::previewSynth() {
 }
 
 void SystemSound::previewSynthFor(const QString &category) {
-    const QUrl url = urlFor(category, kSynthId);
-    if (url.isEmpty()) {
-        return;
-    }
-    onAudio([this, url]() {
-        preview_->stop();
-        if (preview_->source() != url) {
-            preview_->setSource(url);
-        }
-        playEffect(preview_, previewPending_);
-    });
+    previewCue(category, QVariantMap{{QStringLiteral("sound"), kSynthId}});
 }
 
 void SystemSound::setAlertInterval(int ms) {
@@ -661,7 +951,7 @@ void SystemSound::setAlertInterval(int ms) {
     }
     alertInterval_ = ms;
     openStore().setValue(QStringLiteral("sound/alertInterval"), ms);
-    emit synthChanged();
+    emit synthChanged();   // 鳴らしている間隔は、次の 1 クールから変わる(alertLoopIntervalMs が読み直す)
 }
 
 void SystemSound::setAlertContinuous(bool on) {
@@ -670,8 +960,7 @@ void SystemSound::setAlertContinuous(bool on) {
     }
     alertContinuous_ = on;
     openStore().setValue(QStringLiteral("sound/alertContinuous"), on);
-    rebuildSynth(QStringLiteral("alert")); // つなぎ目の作り方が変わる
-    updateAlertLoop();
+    reloadAlert();   // ずっと鳴らすときは、つなぎ目の作り方が変わる
     emit synthChanged();
 }
 
@@ -684,63 +973,120 @@ void SystemSound::setAlertActive(bool on) {
     emit alertActiveChanged();
 }
 
-void SystemSound::setAlertSound(const QString &id) {
-    if (id == alertSound_) {
+void SystemSound::setAlertProfile(const QVariantMap &profile) {
+    if (profile == alertProfile_) {
         return;
     }
-    alertSound_ = id;
-    alertShotActive_ = false;
-    loadCategory(kAlert);   // 鳴らしている途中(ずっと鳴らす)なら、loadCategory が新しい音で鳴らし直す
-    emit alertSoundChanged();
+    alertProfile_ = profile;
+    alertDirty_ = true;   // 次に鳴らし始めるとき、または今すぐ、新しい音を読み込む
+    if (alertActive_) {
+        reloadAlert();   // 鳴らしている途中なら、新しい音で鳴らし直す
+    }
+    emit alertProfileChanged();
 }
 
-void SystemSound::playCaution(const QString &id) {
-    // play("caution") と同じ間引き。間引くときは音を差し替えない(鳴っている前の注意音を切らないため)
-    if (sinceCaution_.isValid() && sinceCaution_.elapsed() < kCautionMinIntervalMs) {
+void SystemSound::playCue(const QString &category, const QVariantMap &profile) {
+    if (category == kAlert) {
+        if (alertActive_) {
+            return;   // 続けて鳴らす警告が鳴っている間は、そちらに任せる
+        }
+        if (!alertShotActive_ || profile != shotProfile_) {
+            alertShotActive_ = true;
+            shotProfile_ = profile;
+            loadCategory(kAlert);
+        }
+        if (alertMuted_) {
+            return;
+        }
+        onAudio([this]() {
+            alert_->stop(); // 前の 1 回が残っていても頭から鳴らし直す
+            playEffect(alert_, alertPending_);
+        });
+    } else if (category == kCaution) {
+        // いくつかのメーターが同時に注意になっても、まとめて 1 回だけ鳴らす。間引くときは音を差し替えない(鳴っている前の注意音を切らないため)
+        if (sinceCaution_.isValid() && sinceCaution_.elapsed() < kCautionMinIntervalMs) {
+            return;
+        }
+        if (profile != cautionProfile_) {
+            cautionProfile_ = profile;
+            loadCategory(kCaution);
+        }
+        if (cautionMuted_) {
+            return;
+        }
+        sinceCaution_.restart();
+        onAudio([this]() {
+            caution_->stop();
+            playEffect(caution_, cautionPending_);
+        });
+    }
+}
+
+void SystemSound::stopAlertLoop() {
+    alertTimer_.stop();
+    alertCycling_ = false;
+    if (alertLooping_) {
+        alertLooping_ = false; // ずっと鳴らしていたときだけ止める(間をあけて繰り返しているときの 1 クールは、鳴り終わるまで待つ)
+        const int loops = alertCueLoops_;
+        onAudio([this, loops]() {
+            alert_->stop();
+            alert_->setLoopCount(loops);
+            alertPending_ = false;
+        });
+    }
+}
+
+void SystemSound::reloadAlert() {
+    stopAlertLoop();
+    loadCategory(kAlert);
+    updateAlertLoop();
+}
+
+void SystemSound::playAlertCool() {
+    if (!alertActive_ || alertMuted_) {
+        alertCycling_ = false;
         return;
-    }
-    if (id != cautionSound_) {
-        cautionSound_ = id;
-        loadCategory(kCaution);
-    }
-    play(QStringLiteral("caution"));
-}
-
-void SystemSound::playAlertOnce(const QString &id) {
-    if (alertMuted_ || (alertContinuous_ && alertActive_)) {
-        return;   // 消音するまで鳴らす警告が鳴っている間は、そちらに任せる
-    }
-    if (!alertShotActive_ || id != alertShotSound_) {
-        alertShotActive_ = true;
-        alertShotSound_ = id;
-        loadCategory(kAlert);
     }
     onAudio([this]() {
-        alert_->stop(); // 前の 1 回が残っていても頭から鳴らし直す
+        alert_->stop(); // 前の 1 クールが残っていても頭から鳴らし直す
         playEffect(alert_, alertPending_);
     });
+    // 次の 1 クールは、この 1 クールが鳴り終わってから、決めた間をあけて鳴らす
+    alertTimer_.start(std::max(100, alertCueMs_ + alertLoopIntervalMs()));
 }
 
 void SystemSound::updateAlertLoop() {
-    const bool loop = alertContinuous_ && alertActive_ && !alertMuted_;
-    if (loop && alertShotActive_) {
-        alertShotActive_ = false;   // 1 回だけ鳴らした音から、鳴らす警告の音へ戻す
+    if (!alertActive_) {
+        stopAlertLoop();
+        return;
+    }
+    if (alertShotActive_ || alertDirty_) {
+        alertShotActive_ = false;   // 1 クールだけ鳴らした音・前の警告の音から、今の警告の音へ戻す
         loadCategory(kAlert);
     }
-    if (loop && !alertLooping_) {
-        alertLooping_ = true;
-        onAudio([this]() {
-            alert_->stop();
-            alert_->setLoopCount(SoundEffect::Infinite);
-            playEffect(alert_, alertPending_); // 読み込み中なら、読み込みが終わってから鳴らし始める
-        });
-    } else if (!loop && alertLooping_) {
-        alertLooping_ = false; // 繰り返しモードの 1 回分は止めない(ループしていたときだけ止める)
-        onAudio([this]() {
-            alert_->stop();
-            alert_->setLoopCount(1);
-            alertPending_ = false;
-        });
+    if (alertMuted_) {
+        stopAlertLoop();
+        return;
+    }
+    if (alertLoopContinuous()) {
+        alertTimer_.stop();
+        alertCycling_ = false;
+        if (!alertLooping_) {
+            alertLooping_ = true;
+            onAudio([this]() {
+                alert_->stop();
+                alert_->setLoopCount(SoundEffect::Infinite);
+                playEffect(alert_, alertPending_); // 読み込み中なら、読み込みが終わってから鳴らし始める
+            });
+        }
+    } else {
+        if (alertLooping_) {
+            stopAlertLoop();   // ずっと鳴らす → 間をあけて繰り返す に変わった
+        }
+        if (!alertCycling_) {
+            alertCycling_ = true;
+            playAlertCool();
+        }
     }
 }
 
@@ -829,28 +1175,12 @@ void SystemSound::play(const QString &name) {
         } else {
             onAudio([this]() { playEffect(start_, startPending_); });
         }
-    } else if (name == QStringLiteral("alert")) {
-        if (!alertMuted_ && !(alertContinuous_ && alertActive_)) { // ずっと鳴らしている間は、ループに任せる
-            if (alertShotActive_) {
-                alertShotActive_ = false;   // playAlertOnce の音から、鳴らす警告の音へ戻す
-                loadCategory(kAlert);
-            }
-            onAudio([this]() {
-                alert_->stop(); // 前の 1 回が残っていても頭から鳴らし直す
-                playEffect(alert_, alertPending_);
-            });
-        }
-    } else if (name == QStringLiteral("caution")) {
-        // いくつかのメーターが同時に注意になっても、まとめて 1 回だけ鳴らす
-        if (cautionMuted_ || (sinceCaution_.isValid() && sinceCaution_.elapsed() < kCautionMinIntervalMs)) {
-            return;
-        }
-        sinceCaution_.restart();
-        onAudio([this]() {
-            caution_->stop();
-            playEffect(caution_, cautionPending_);
-        });
+    } else if (name == QStringLiteral("alert") || name == QStringLiteral("caution")) {
+        playCue(name, QVariantMap()); // 設定どおりの 1 クール
     }
+}
+
+void SystemSound::updateTouchLatch() {    }
 }
 
 void SystemSound::updateTouchLatch() {

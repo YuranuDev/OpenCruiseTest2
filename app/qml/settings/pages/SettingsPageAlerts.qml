@@ -17,6 +17,26 @@ SettingsPage {
     property string openId: ""
     property string openSensor: ""
     // ルールを足して、その箱とカードを開く
+    // ルールの音の指定を書き換える(SoundCueEditor の edit(key, value) を受ける)
+    function editRuleSound(rule, key, value) {
+        let patch = {}
+        if (key === "sound") patch.sound = value
+        else if (key.startsWith("synth.")) patch.synth = Object.assign({}, rule.synth || {}, { [key.substring(6)]: value })
+        else if (key === "count" || key === "gapMs" || key === "loop" || key === "intervalMs") patch[key] = value
+        else if (key === "applyPreset") {
+            patch.sound = "synth"
+            patch.synth = { waveform: value.waveform, frequency: value.frequency, frequency2: value.frequency2, pulseMs: value.pulseMs, fadeMs: value.fadeMs }
+            patch.count = value.pulses
+            patch.gapMs = value.gapMs
+            if (rule.beepMode === "while" && value.interval > 0) {
+                patch.loop = value.continuous ? "continuous" : "interval"
+                patch.intervalMs = value.interval
+            }
+        } else if (key === "reset") patch = { sound: "", synth: null, count: 0, gapMs: -1, loop: "", intervalMs: 0 }
+        else return
+        AlertRules.updateRule(rule.id, patch)
+    }
+
     function addTo(source, level) {
         openSensor = source
         openId = AlertRules.addRule(source, level)
@@ -401,8 +421,8 @@ SettingsPage {
                     }
                     SettingsRow {
                         label: isWarn ? "警告音を鳴らす" : "注意音を鳴らす"
-                        description: isWarn ? "消音するまで鳴らし続けます(メーター・ホーム画面の解除ボタンで消音。音は 設定 > 音 > 効果音 の警告音)"
-                                            : "注意になったときに 1 回だけ鳴らします(音は 設定 > 音 > 効果音 の注意音)"
+                        description: "音の種類・電子音・1 クールの回数と間・鳴らし方は、下で このルールだけに決められます(「設定どおり」は 設定 > 音 > 効果音)。"
+                                     + "「1 クール」は、回数ぶんの音のひとまとまりです"
                         SettingsSwitch {
                             checked: rule.beep
                             onToggled: (v) => AlertRules.updateRule(rule.id, { beep: v })
@@ -410,59 +430,42 @@ SettingsPage {
                     }
                     SettingsRow {
                         visible: rule.beep
-                        label: "音の鳴らし方"
-                        description: (isWarn ? "「消音するまで」: 出ている間、消音するまで鳴らし続けます。" : "「出たとき 1 回」: 出たときに 1 回だけ鳴らします。")
-                                     + "「一定間隔」: 出ている間、決めた間隔ごとに 1 クール(音を 1 回)鳴らします(消音の操作は要りません。解除されると止まります)。"
-                                     + "「アプリ開始時」: アプリを開始して条件の値がそろったとき、条件を満たしていれば 1 クールだけ鳴らします(エンジンの始動は待たないので、"
+                        label: "いつ鳴らすか"
+                        description: "「出たとき 1 クール」: 出たときに 1 クールだけ鳴らします。"
+                                     + "「出ている間ずっと」: 出ている間、下で決めた鳴らし方で鳴らし続けます(解除されると止まります)。"
+                                     + "「アプリ開始時に 1 クール」: アプリを開始して条件の値がそろったとき、条件を満たしていれば 1 クールだけ鳴らします(エンジンの始動は待たないので、"
                                      + "「エンジンが始動してから」はオフにしてください)"
                         stacked: true
                         SettingsChoice {
-                            readonly property var ids: ["hold", "repeat", "startup"]
-                            model: [isWarn ? "消音するまで" : "出たとき 1 回", "一定間隔で 1 クール", "アプリ開始時に 1 クール"]
+                            readonly property var ids: ["once", "while", "startup"]
+                            model: ["出たとき 1 クール", "出ている間ずっと", "アプリ開始時に 1 クール"]
                             currentIndex: Math.max(0, ids.indexOf(rule.beepMode))
                             onPicked: (i) => AlertRules.updateRule(rule.id, { beepMode: ids[i] })
                         }
                     }
                     SettingsRow {
-                        visible: rule.beep && rule.beepMode === "repeat"
-                        label: "鳴らす間隔"
-                        description: "出たときにまず 1 クール鳴らし、出ている間はこの間隔ごとに 1 クール鳴らします(例: 60 秒なら 1 分ごと)"
-                        WSStepper {
-                            value: rule.repeatSec
-                            from: 5
-                            to: 3600
-                            step: 5
-                            suffix: " 秒"
-                            onMoved: (v) => AlertRules.updateRule(rule.id, { repeatSec: v })
+                        visible: rule.beep && rule.beepMode === "while"
+                        label: "消音できる"
+                        description: "オンなら、メーターのタップ・ホーム画面の解除ボタンで止められます(止めても、条件が解除されてまた出れば鳴ります)。"
+                                     + "オフなら、条件が解除されるまで止められません"
+                        SettingsSwitch {
+                            checked: rule.beepAck
+                            onToggled: (v) => AlertRules.updateRule(rule.id, { beepAck: v })
                         }
                     }
-                    SettingsRow {
+                    SoundCueEditor {
                         visible: rule.beep
-                        label: isWarn ? "警告音の種類" : "注意音の種類"
-                        description: "この警告だけで鳴らす音を選びます。「設定どおり」は 設定 > 音 > 効果音 で選んだ" + (isWarn ? "警告音" : "注意音")
-                                     + "です。選ぶと試しに鳴らします。"
-                                     + (isWarn ? "警告が同時にいくつか出ているときは、いちばん新しい警告の音で鳴ります。" : "")
-                                     + "自分の WAV は 設定 > 表示と操作 > USB メモリから取り込み で追加できます"
-                        stacked: true
-                        SettingsChoice {
-                            readonly property string soundCategory: isWarn ? "alert" : "caution"
-                            // 先頭は「設定どおり」(id が空)。続きは設定「効果音」の一覧と同じ(なし・電子音・同梱・ユーザー)
-                            readonly property var options: {
-                                systemSound.revision
-                                const list = [{ id: "", name: "設定どおり" }]
-                                for (const o of systemSound.soundOptions(soundCategory))
-                                    list.push({ id: o.id, name: o.folder === "ユーザー" ? o.name + "(ユーザー)" : o.name })
-                                return list
-                            }
-                            model: options.map(o => o.name)
-                            // 選んでいた音のファイルが無くなっているときは、「設定どおり」を選んだ表示にする(鳴らすのも既定の音)
-                            currentIndex: Math.max(0, options.findIndex(o => o.id === (rule.sound || "")))
-                            onPicked: (i) => {
-                                const id = options[i].id
-                                AlertRules.updateRule(rule.id, { sound: id })
-                                systemSound.preview(soundCategory, id !== "" ? id : systemSound.selectedSound(soundCategory))
-                            }
-                        }
+                        width: parent.width
+                        category: isWarn ? "alert" : "caution"
+                        profile: AlertRules.soundProfile(rule)
+                        ruleMode: true
+                        showLoop: rule.beepMode === "while"
+                        soundLabel: isWarn ? "警告音の種類" : "注意音の種類"
+                        soundDescription: "このルールだけで鳴らす音を選びます。「設定どおり」は 設定 > 音 > 効果音 で選んだ" + (isWarn ? "警告音" : "注意音")
+                                          + "です。選ぶと試しに鳴らします。"
+                                          + (isWarn ? "警告が同時にいくつか出ているときは、いちばん新しい警告の音で鳴ります。" : "")
+                                          + "自分の WAV は 設定 > 表示と操作 > USB メモリから取り込み で追加できます"
+                        onEdit: (key, value) => page.editRuleSound(rule, key, value)
                     }
                     SettingsRow {
                         label: "ポップアップ通知"

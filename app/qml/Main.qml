@@ -339,15 +339,14 @@ ApplicationWindow {
         // 警告音(警告・注意のルール)。鳴らす場所はここだけ。どの警告が鳴っているかは WarningAlarm が管理する
         Connections {
             target: WarningAlarm
-            function onBeep() { systemSound.play("alert") }
-            function onAlertShot(sound) { systemSound.playAlertOnce(sound) }   // 警告音を 1 クール(一定間隔・アプリ開始時のルール。sound はルール別の音)
-            function onCautionBeep(sound) { systemSound.playCaution(sound) }   // 注意音(注意値を超えたときに 1 回。sound はルール別の音)
+            // 1 クールだけ鳴らす(出たとき・アプリ開始時のルール)。profile はルールごとの音の指定(音・電子音・回数・間)
+            function onAlertShot(profile) { systemSound.playCue("alert", profile) }
+            function onCautionBeep(profile) { systemSound.playCue("caution", profile) }
         }
-        Binding { target: WarningAlarm; property: "interval"; value: systemSound.alertInterval }
-        Binding { target: WarningAlarm; property: "continuous"; value: systemSound.alertContinuous }
-        // 「ずっと鳴らす」のとき、鳴らしている警告がある間はループ再生する
-        Binding { target: systemSound; property: "alertActive"; value: WarningAlarm.soundingCount > 0 }
-        Binding { target: systemSound; property: "alertSound"; value: WarningAlarm.topSound }   // いちばん新しい警告のルール別の音
+        // 続けて鳴らす警告(出ている間鳴らすルール): いちばん新しい警告のプロファイルで、間をあけて繰り返す・ずっと鳴らす。
+        // 先にプロファイルを流してから、鳴らすかどうかを流す(古いプロファイルで鳴り始めないように)
+        Binding { target: systemSound; property: "alertProfile"; value: WarningAlarm.topProfile }
+        Binding { target: systemSound; property: "alertActive"; value: WarningAlarm.audibleCount > 0 }
 
         // グラフ用に、車両データ(メーターと同じ計測値。基本単位)を一定間隔で履歴へ入れる
         // (車両信号は VehicleSignals でまとめた値。ECU と両方にある項目は、設定の選び方で選んだ方。

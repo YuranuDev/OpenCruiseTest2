@@ -102,6 +102,7 @@ qt_add_qml_module(opencruise
         qml/settings/SettingsSwitch.qml
         qml/settings/SettingsInfoRow.qml
         qml/settings/SettingsNote.qml
+        qml/settings/SoundCueEditor.qml
         qml/settings/pages/SettingsPageGeneral.qml
         qml/settings/pages/SettingsPageDisplay.qml
         qml/settings/pages/SettingsPageTheme.qml
