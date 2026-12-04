@@ -1180,9 +1180,6 @@ void SystemSound::play(const QString &name) {
     }
 }
 
-void SystemSound::updateTouchLatch() {    }
-}
-
 void SystemSound::updateTouchLatch() {
     const bool down = touchDown_ || mouseDown_;
     if (down && !latched_) {
