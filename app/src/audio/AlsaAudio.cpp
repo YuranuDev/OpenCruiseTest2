@@ -226,6 +226,24 @@ int readJack(int card) {
     return state;
 }
 
+/// スピーカー・ヘッドホンのどちらでもない、アナログの出口(ライン出力)か。HDMI・S/PDIF は含めない
+/// (HDMI のモニターのスピーカーを出力に選んでいる場合に、無音にしてしまわないため)
+bool isOtherAnalogOutput(const QString &name) {
+    for (const char *key : {"Line Out", "Lineout", "Line-Out"}) {
+        if (name.contains(QLatin1String(key), Qt::CaseInsensitive)) return true;
+    }
+    return false;
+}
+
+/// 使っていない出口をミュートする: 使うのはスピーカーかヘッドホンのどちらかだけなので、それ以外のライン出力は切る
+void muteOtherOutputs(snd_mixer_t *mixer, snd_mixer_elem_t *spk, snd_mixer_elem_t *hp) {
+    for (snd_mixer_elem_t *e = snd_mixer_first_elem(mixer); e; e = snd_mixer_elem_next(e)) {
+        if (e == spk || e == hp || !snd_mixer_selem_is_active(e) || !snd_mixer_selem_has_playback_switch(e)) continue;
+        const QString name = QString::fromLatin1(snd_mixer_selem_get_name(e));
+        if (isOtherAnalogOutput(name)) setSwitch(e, false, QStringLiteral("other output (%1)").arg(name));
+    }
+}
+
 } // namespace
 
 OutputRouteState applyOutputRoute(int mode) {
@@ -271,6 +289,7 @@ OutputRouteState applyOutputRoute(int mode) {
                 else if (mode == 3) wantSpk = false;
                 setSwitch(spk, wantSpk, QStringLiteral("speaker (%1)").arg(QString::fromLatin1(snd_mixer_selem_get_name(spk))));
                 setSwitch(hp, wantHp, QStringLiteral("headphone (%1)").arg(QString::fromLatin1(snd_mixer_selem_get_name(hp))));
+                muteOtherOutputs(mixer, spk, hp);
             }
             st.speakerOn = st.speakerOn || switchOn(spk);
             st.headphoneOn = st.headphoneOn || switchOn(hp);

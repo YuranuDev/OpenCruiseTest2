@@ -64,7 +64,8 @@ SettingsPage {
             label: "内蔵の音の出口(スピーカー / ヘッドホン)"
             description: "スピーカーとヘッドホンの出口を、ミキサーのスイッチで入/切します(" + audioSettings.outputRouteCards + ")。"
                          + "下の出力先で選んだ機器の音も、ここで切った出口からは出ません。"
-                         + "「挿したら切り替え」はヘッドホンを挿すとスピーカーを消し、抜くとヘッドホンを消します。"
+                         + "「挿したら切り替え」はヘッドホンを挿すとスピーカーを消し、抜くとヘッドホンを消します(ライン出力など、使わない出口も切ります)。"
+                         + "OpenCruise 専用 OS の既定は「挿したら切り替え」です(Chromebook などは、起動直後の音の設定が不定なため)。"
                          + "今: スピーカー " + (audioSettings.speakerOn ? "オン" : "オフ")
                          + " ・ ヘッドホン " + (audioSettings.headphoneOn ? "オン" : "オフ")
                          + (audioSettings.headphonePlugged === 1 ? "(ヘッドホンが挿さっています)"

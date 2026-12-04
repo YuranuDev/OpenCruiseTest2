@@ -103,6 +103,7 @@ cat /sys/class/dmi/id/product_name /sys/class/dmi/id/board_name   # 機種名(�
 - **`dmesg` に `firmware: failed to load intel/sof/...` や `topology ... failed`**: ファームウェアかトポロジのファイル名が合っていません。表示されたファイル名が `/lib/firmware/intel/` の下にあるか確かめます。
 - **`dmesg` に `sof-audio-pci-intel-*` や `snd_sof` が出ない**: SOF のドライバが読み込まれていません。`lsmod | grep snd` と、`zcat /proc/config.gz | grep SND_SOC_SOF` で確かめます。
 - **SOF は読み込まれるのに、カードが 1 枚も出ない**: マシンドライバ(コーデックの組み合わせ)が見つかっていません。機種名と `dmesg` の `no matching ... machine` の行を、教えてください。
+- **起動直後に、スピーカーとヘッドホンの両方から出る・どちらからも出ない(初期状態の音の設定が不定)**: アプリが起動時と 1 秒ごとに、使う出口(ヘッドホンを挿していればヘッドホン、なければスピーカー)だけを入れ、もう一方とライン出力を切ります。OpenCruise 専用 OS ではこれが既定です(設定「音 > 出力先」の「内蔵の音の出口」が「挿したら切り替え」)。HDMI は切りません。ヘッドホンの差し込みが読めない機器では、両方を入れたままにします
 - **カードは出るのに、音が出ない**: コーデックの経路(DAPM)が有効になっていない可能性があります。`alsaucm -c <カード名> set _verb HiFi set _enadev Speaker` で試します(UCM の名前は `alsaucm listcards` で調べます)。
 
 ## 確認済み・未確認

@@ -9,6 +9,7 @@
 #include <utility>
 
 #include <QSettings>
+#include <QSysInfo>
 
 #include "core/Log.h"
 
@@ -40,6 +41,13 @@ QString displayName(AudioSettings::Group group) {
     case AudioSettings::Music: return QStringLiteral("音楽音声");
     default: return QStringLiteral("システム");
     }
+}
+
+/// OpenCruise 専用 OS(yocto/ のディストロ opencruise-os)で動いているか。/etc/os-release の ID(opencruise-os)か名前(OpenCruise Linux)で見る。
+/// アプリだけを更新(.ocapp)した場合も同じように見分けられるよう、OS 側の設定(環境変数など)には頼らない
+bool isOpenCruiseOs() {
+    return QSysInfo::productType() == QLatin1String("opencruise-os") ||
+           QSysInfo::prettyProductName().startsWith(QLatin1String("OpenCruise"), Qt::CaseInsensitive);
 }
 
 } // namespace
@@ -91,7 +99,10 @@ AudioSettings::AudioSettings(QObject *parent) : QObject(parent) {
         if (alsa::cardsSignature() != cardSignature_) refreshAlsa();
     });
     cardWatch_.start();
-    outputRoute_ = std::clamp(store.value(QStringLiteral("audio/outputRoute"), 0).toInt(), 0, 4);
+    // 出口の既定: OpenCruise 専用 OS は「挿したら切り替え」。Chromebook などは、起動直後の音の設定が不定で、スピーカーと
+    // ヘッドホンの両方から出たり、どちらも出なかったりするため、使う出口(ヘッドホンを挿していればヘッドホン、なければスピーカー)
+    // だけを入れて、ほかを切る。それ以外の環境(開発用の PC など)は「変えない」。設定画面で選んだ値があれば、それを使う
+    outputRoute_ = std::clamp(store.value(QStringLiteral("audio/outputRoute"), isOpenCruiseOs() ? 1 : 0).toInt(), 0, 4);
     applyRoute();
     // 「挿したら切り替え」と、設定画面の表示(差し込み・今の出口)のため、1 秒ごとに見る(開いて読むだけなので軽い)
     jackWatch_.setInterval(1000);
