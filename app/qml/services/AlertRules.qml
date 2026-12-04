@@ -8,15 +8,22 @@
 //     armedOnly    エンジンが始動してから(can.warningsArmed)だけ見る
 //     message      見出し(通知の見出し・メーターの帯のメッセージ)
 //     banner       メーターの帯にメッセージを出すか(false なら色・アイコンだけ)
-//     beep         警告: 消音するまで警告音を鳴らす / 注意: なったときに注意音を 1 回(beepMode が "hold" のとき)
-//     beepMode     音の鳴らし方(beep のとき)。"hold" = 上のとおり(既定) /
-//                  "repeat" = 出ている間、repeatSec 秒ごとに 1 クール(出たときにまず 1 クール。消音はない) /
+//     beep         音を鳴らすか(警告は警告音、注意は注意音の一覧から鳴らす)
+//     beepMode     いつ鳴らすか。"once" = 出たとき 1 クール(注意の既定) /
+//                  "while" = 出ている間、鳴らし続ける(警告の既定。下の loop・beepAck で鳴らし方を決める) /
 //                  "startup" = アプリを開始して、条件の値が最初にそろったときに、条件を満たしていれば 1 クールだけ(1 回の起動で 1 回)
-//                  1 クール = 警告は警告音を 1 回、注意は注意音を 1 回(WarningAlarm.shot / caution)
-//     repeatSec    beepMode が "repeat" のときの間隔 [秒](既定 60)
-//     sound        beep のときの音(このルールだけの音)。空 = 設定 > 音 > 効果音で選んだ警告音(注意音)。
+//                  1 クール = 回数(count)ぶん、間(gapMs)をあけて鳴らしたひとまとまり
+//     beepAck      beepMode が "while" のとき、確認(消音。メーターのタップ・解除ボタン)で止められるか(既定 true)。
+//                  false なら、解除されるまで鳴らす
+//     loop         beepMode が "while" のとき。"interval" = 1 クール鳴らして、鳴り終わってから intervalMs あけて、また 1 クール /
+//                  "continuous" = 1 クールを途切れずにずっと鳴らす / 空 = 設定 > 音 > 効果音のとおり
+//     intervalMs   loop が "interval" のとき、次の 1 クールまであける時間 [ms](0 = 設定のとおり)
+//     sound        音の種類(このルールだけの音)。空 = 設定 > 音 > 効果音で選んだ警告音(注意音)。
 //                  id は systemSound.soundOptions("alert" / "caution") の id("none" / "synth" / "builtin:…" / "user:…")。
-//                  警告が同時に複数出ているときは、いちばん新しい警告の音で鳴る(WarningAlarm.topSound)
+//     synth        sound が電子音のとき、電子音の設定の上書き({ waveform, frequency, frequency2, pulseMs, fadeMs, volume }。null = 設定のとおり)
+//     count        1 クールの回数(電子音は音の数。0 = 設定のとおり)
+//     gapMs        回数の間 [ms](電子音は音と音の間。-1 = 設定のとおり)
+//     (音の項目は soundProfile(r) でまとめて WarningAlarm / systemSound へ渡す。警告が同時に複数出ているときは、いちばん新しい警告のもので鳴る)
 //     popup        "off" / "once"(8 秒) / "live"(出し続ける)。popupDetail: 通知に条件の値も入れる
 //     showOnGauge  同じ計測値のメーターに、範囲(目盛りの帯)と状態(色・点滅・帯のメッセージ)を出す
 //     unit         画面での単位(数値の条件。計測値の単位の id。保存する値は基本単位のまま) }
@@ -199,13 +206,37 @@ QtObject {
         return { id: newId(), enabled: true, level: lv, conditions: [cond], holdSec: 0, armedOnly: true,
                  message: (spec && lv === "warn" && spec.warnMessage) ? spec.warnMessage
                           : sourceTitle(src) + (lv === "warn" ? "の警告" : "に注意"),
-                 banner: true, beep: lv === "warn", beepMode: "hold", repeatSec: 60, sound: "", popup: "once", popupDetail: true, showOnGauge: true,
+                 banner: true, beep: lv === "warn", beepMode: lv === "warn" ? "while" : "once", beepAck: true,
+                 sound: "", synth: null, count: 0, gapMs: -1, loop: "", intervalMs: 0, popup: "once", popupDetail: true, showOnGauge: true,
                  unit: spec ? spec.units[0].id : "" }
+    }
+    // ルールごとの電子音の上書き(設定にある項目だけを数にして残す。1 つも無ければ null = 設定のとおり)
+    readonly property var synthKeys: ["waveform", "frequency", "frequency2", "pulseMs", "fadeMs", "volume"]
+    function normalizeSynth(v) {
+        if (!v || typeof v !== "object") return null
+        const out = {}
+        let n = 0
+        for (const k of synthKeys) {
+            if (v[k] !== undefined && isFinite(Number(v[k]))) { out[k] = Math.round(Number(v[k])); ++n }
+        }
+        return n > 0 ? out : null
+    }
+    // ルールの音の指定を、WarningAlarm・systemSound へ渡す形にする(無い項目は 設定 > 音 > 効果音 のとおり)
+    function soundProfile(r) {
+        const p = { category: r.level === "warn" ? "alert" : "caution" }
+        if (r.sound) p.sound = r.sound
+        if (r.synth) p.synth = r.synth
+        if (r.count > 0) p.count = r.count
+        if (r.gapMs >= 0) p.gapMs = r.gapMs
+        if (r.loop) p.loop = r.loop
+        if (r.intervalMs > 0) p.intervalMs = r.intervalMs
+        return p
     }
     // 古い保存データ・足りない項目を補う
     function normalize(r) {
         const out = Object.assign({ enabled: true, level: "warn", conditions: [], holdSec: 0, armedOnly: true,
-                                    message: "", banner: true, beep: false, beepMode: "hold", repeatSec: 60, sound: "", popup: "once", popupDetail: true,
+                                    message: "", banner: true, beep: false, beepMode: "", beepAck: true, sound: "", synth: null, count: 0,
+                                    gapMs: -1, loop: "", intervalMs: 0, popup: "once", popupDetail: true,
                                     showOnGauge: true, unit: "" }, r)
         if (!out.id) out.id = newId()
         out.level = out.level === "caution" ? "caution" : "warn"
@@ -213,8 +244,22 @@ QtObject {
                                                .map(c => Object.assign({ op: "above", value: 0, value2: 0 }, c))
         if (out.conditions.length === 0) out.conditions = makeRule("coolant", out.level).conditions
         if (["off", "once", "live"].indexOf(out.popup) < 0) out.popup = "once"
-        if (["hold", "repeat", "startup"].indexOf(out.beepMode) < 0) out.beepMode = "hold"
-        out.repeatSec = Math.max(5, Math.min(3600, Number(out.repeatSec) || 60))
+        // 前の版の鳴らし方を移す: "hold"(警告 = 消音するまで / 注意 = 1 回)→ 警告は "while"・注意は "once"、
+        // "repeat"(repeatSec 秒ごと)→ 消音できない "while" の間をあけて繰り返す(repeatSec 秒あける)
+        if (out.beepMode === "repeat") {
+            out.beepMode = "while"
+            out.beepAck = false
+            if (!out.loop) out.loop = "interval"
+            if (!(Number(out.intervalMs) > 0)) out.intervalMs = Math.round((Number(out.repeatSec) || 60) * 1000)
+        }
+        if (["once", "while", "startup"].indexOf(out.beepMode) < 0) out.beepMode = out.level === "warn" ? "while" : "once"
+        delete out.repeatSec
+        out.beepAck = out.beepAck !== false
+        if (["interval", "continuous"].indexOf(out.loop) < 0) out.loop = ""
+        out.intervalMs = Number(out.intervalMs) > 0 ? Math.max(100, Math.min(3600000, Math.round(Number(out.intervalMs)))) : 0
+        out.count = Math.max(0, Math.min(16, Math.round(Number(out.count) || 0)))
+        out.gapMs = Number(out.gapMs) >= 0 ? Math.min(3000, Math.round(Number(out.gapMs))) : -1
+        out.synth = normalizeSynth(out.synth)
         out.holdSec = Math.max(0, Math.min(600, Number(out.holdSec) || 0))
         return out
     }
@@ -262,7 +307,7 @@ QtObject {
     }
 
     // シートベルト未装着の既定のルール:
-    //   走行中(速度 10 km/h 以上)に未装着 → 警告。警告音は 1 分ごとに 1 クール(消音は無い。装着すると止まる)
+    //   走行中(速度 10 km/h 以上)に未装着 → 警告。警告音は 1 クール鳴らして、鳴り終わってから 1 分あけて、また 1 クール(消音は無い。装着すると止まる)
     //   アプリ開始時に未装着 → 注意。注意音を 1 クールだけ(エンジンの始動を待たない)
     // メーターには出さない(showOnGauge: false。速度のメーターに帯が出ないように。警告灯パネルは AlertRules.levelForState で見る)
     function defaultSeatbeltRules() {
@@ -270,11 +315,12 @@ QtObject {
             { id: "seatbelt-drive", enabled: true, level: "warn",
               conditions: [{ source: "seatbelt", op: "off", value: 0, value2: 0 }, { source: "speed", op: "above", value: 10, value2: 0 }],
               holdSec: 0, armedOnly: true, message: "シートベルトを着用してください", banner: true, beep: true,
-              beepMode: "repeat", repeatSec: 60, popup: "live", popupDetail: false, showOnGauge: false, unit: "" },
+              beepMode: "while", beepAck: false, loop: "interval", intervalMs: 60000,
+              popup: "live", popupDetail: false, showOnGauge: false, unit: "" },
             { id: "seatbelt-start", enabled: true, level: "caution",
               conditions: [{ source: "seatbelt", op: "off", value: 0, value2: 0 }],
               holdSec: 0, armedOnly: false, message: "シートベルトが未装着です", banner: true, beep: true,
-              beepMode: "startup", repeatSec: 60, popup: "once", popupDetail: false, showOnGauge: false, unit: "" }
+              beepMode: "startup", popup: "once", popupDetail: false, showOnGauge: false, unit: "" }
         ]
     }
 
@@ -303,20 +349,21 @@ QtObject {
         rules = list
         return r
     }
+    // 変えたら、鳴らしている警告の登録をやり直す項目
+    readonly property var soundKeys: ["level", "message", "beep", "beepMode", "beepAck", "sound", "synth", "count", "gapMs", "loop", "intervalMs"]
     function updateRule(id, patch) {
         // 警告 ⇄ 注意に変えたら、ルール別の音は選び直し(警告音と注意音は別のフォルダの音のため)
         const cur = find(id)
         if (cur && patch.level !== undefined && patch.level !== cur.level && patch.sound === undefined)
             patch = Object.assign({}, patch, { sound: "" })
+        if (patch.synth !== undefined) patch = Object.assign({}, patch, { synth: normalizeSynth(patch.synth) })
         const r = replaceRule(id, (x) => Object.assign(x, patch))
         if (!r) return
         // 段階・音を変えたら、今の警告音の登録をやり直す
         const st = states[id]
-        if (st && st.active && (patch.level !== undefined || patch.beep !== undefined || patch.message !== undefined
-                                || patch.sound !== undefined || patch.beepMode !== undefined)) {
+        if (st && st.active && soundKeys.some(k => patch[k] !== undefined)) {
             WarningAlarm.clear(alarmKey(r))
-            if (r.level === "warn" && holds(r)) WarningAlarm.raise(alarmKey(r), r.message, groupOf(r), r.sound)
-            st.lastShot = Date.now()   // 一定間隔で鳴らすときは、ここから数え直す
+            if (sustained(r)) WarningAlarm.raise(alarmKey(r), r.message, groupOf(r), soundProfile(r), r.beepAck)
         }
         changed()
         refreshGroups()
@@ -432,7 +479,7 @@ QtObject {
         let any = false
         for (const r of rules) {
             let st = states[r.id]
-            if (!st) { st = { active: false, pendingSince: 0, since: 0, lastShot: 0, startupChecked: false, startupHit: false }; states[r.id] = st }
+            if (!st) { st = { active: false, pendingSince: 0, since: 0, startupChecked: false, startupHit: false }; states[r.id] = st }
             const allowed = r.enabled && released && (!r.armedOnly || can.warningsArmed)
             // アプリ開始時に鳴らすルール: 条件の値がすべて来て最初に見たときだけ、満たしていれば鳴らす(起動ごとに 1 回)
             if (r.beepMode === "startup" && !st.startupChecked && allowed
@@ -441,10 +488,6 @@ QtObject {
                 st.startupHit = r.conditions.every(c => conditionMet(c, false))
             }
             const met = allowed && r.conditions.length > 0 && r.conditions.every(c => conditionMet(c, st.active))
-            if (st.active && met && r.beep && r.beepMode === "repeat" && now - st.lastShot >= r.repeatSec * 1000) {
-                st.lastShot = now
-                shotSound(r)
-            }
             if (!met) st.startupHit = false
             if (met && !st.active) {
                 if (st.pendingSince === 0) st.pendingSince = now
@@ -458,22 +501,23 @@ QtObject {
         refreshGroups()
     }
     function alarmKey(r) { return "alert:" + r.id }
-    // 消音するまで鳴らす(WarningAlarm に登録する)音のルールか。一定間隔・アプリ開始時のルールは 1 クールずつ鳴らすだけ
-    function holds(r) { return r.beep && r.beepMode !== "repeat" && r.beepMode !== "startup" }
-    // 1 クール鳴らす(警告は警告音、注意は注意音。ルール別の音があればそれ)
+    // 出ている間、鳴らし続ける(WarningAlarm に登録する)音のルールか。鳴らし方(間をあけて繰り返す・ずっと)は soundProfile の loop
+    function sustained(r) { return r.beep && r.beepMode === "while" }
+    // 確認(消音)で止められる、出ている間の音のルールか(メーターの消音の操作の対象)
+    function holds(r) { return sustained(r) && r.beepAck }
+    // 1 クール鳴らす(警告は警告音、注意は注意音の一覧から。回数・間・電子音はルールのとおり)
     function shotSound(r) {
-        if (r.level === "warn") WarningAlarm.shot(r.sound)
-        else WarningAlarm.caution(r.sound)
+        if (r.level === "warn") WarningAlarm.shot(soundProfile(r))
+        else WarningAlarm.caution(soundProfile(r))
     }
     function activate(r, st, now) {
         st.active = true
         st.since = now
         console.log("[ALERTS] " + r.level + " on: " + r.id + " (" + r.conditions.map(c => c.source + " " + c.op).join(" and ") + ")")
         if (r.beep) {
-            if (r.beepMode === "repeat") { st.lastShot = now; shotSound(r) }
+            if (r.beepMode === "while") WarningAlarm.raise(alarmKey(r), r.message, groupOf(r), soundProfile(r), r.beepAck)
             else if (r.beepMode === "startup") { if (st.startupHit) { st.startupHit = false; shotSound(r) } }
-            else if (r.level === "warn") WarningAlarm.raise(alarmKey(r), r.message, groupOf(r), r.sound)
-            else WarningAlarm.caution(r.sound)
+            else shotSound(r)
         }
     }
     function deactivate(r, st) {

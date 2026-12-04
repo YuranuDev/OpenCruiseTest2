@@ -16,10 +16,23 @@
  * 警告音(alert)・注意音(caution)は WAV のほかに「電子音(合成音)」を選べる。波形・高さ(2 音目で交互にも)・回数・長さ・
  * フェード・音量を設定でき、その設定から WAV をキャッシュフォルダに作って鳴らす(設定を変えるたびに作り直す)。
  * 設定は警告音(synth)と注意音(cautionSynth)で別々に持つ(保存先: sound/synth/ と sound/cautionSynth/)。
- * 「ずっと鳴らす」・繰り返す間隔は警告音だけ(注意音は 1 回だけ鳴る)。
- * 警告音を繰り返す間隔(alertInterval)は、WAV・合成音のどちらにも効く(繰り返すのは WarningAlarm)。
- * 鳴らし方(alertContinuous)を「ずっと鳴らす」にすると、警告がある間(alertActive が true の間)は警告音を
- * 途切れずにループ再生し続ける。合成音はつなぎ目で途切れないよう、末尾の無音を付けず、1 音の長さを波の周期に合わせる。
+ *
+ * 1 クール(音をひとまとまり鳴らす単位)の作り方:
+ *   回数(count)    1 クールに同じ音を何回鳴らすか。電子音は「音の数」(pulses)、WAV は同じファイルを回数ぶん並べる。
+ *   間(gapMs)      回数の間にあける無音[ms]。
+ *   どの種類(操作音・起動音・警告音・注意音)にも、既定の回数・間を決められる(設定 > 音 > 効果音)。
+ *   警告・注意のルールは、これを「ルールのプロファイル」(playCue / alertProfile の profile)で上書きできる:
+ *     { category: "alert" | "caution"(どちらの音の一覧から選ぶか), sound: 音の id(空 = 設定どおり),
+ *       synth: 電子音の上書き({ waveform, frequency, frequency2, pulseMs, fadeMs, volume, pulses, gapMs }。無い項目は設定どおり),
+ *       count / gapMs: 1 クールの回数・間(無い項目は設定どおり),
+ *       loop: "interval"(間をあけて繰り返す)/ "continuous"(途切れずにずっと)(空 = 設定どおり), intervalMs: 繰り返す間(空/0 = 設定どおり) }
+ *   WAV を回数ぶん並べた音と電子音は、鳴らす前に WAV を作ってキャッシュフォルダに置く(同じ内容は作り直さない)。
+ *   WAV でも MP3 でも、並べられない形式(PCM 以外)は、回数ぶん繰り返すだけ(間は入らない)。
+ *
+ * 続けて鳴らす警告(alertActive)は SystemSound が受け持つ。alertProfile の loop が
+ *   "interval": 1 クール鳴らし、鳴り終わってから intervalMs あけて、また 1 クール(警告がある間くり返す)
+ *   "continuous": 警告がある間、1 クールを途切れずにループ再生し続ける。電子音はつなぎ目で途切れないよう、
+ *                 末尾の無音を付けず、1 音の長さを波の周期に合わせる。
  *
  * 再生器(QSoundEffect)は専用のスレッドで動かす。鳴らし始め・止めるときに音の出力先(PulseAudio / PipeWire)との
  * やり取りを待つため、画面のスレッドで鳴らすと、その間だけ画面が止まる(警告・注意になった瞬間など)。
@@ -32,8 +45,9 @@
  * QML へは context property `systemSound` として公開する。
  *   systemSound.play("click")  操作音
  *   systemSound.play("start")  起動音
- *   systemSound.play("alert")  警告音(1 回分。繰り返しは WarningAlarm が受け持つ)
- *   systemSound.play("caution") 注意音(1 回。続けて呼ばれても kCautionMinIntervalMs の間は鳴らし直さない)
+ *   systemSound.play("alert")  警告音(設定どおりの 1 クール)
+ *   systemSound.play("caution") 注意音(設定どおりの 1 クール。続けて呼ばれても kCautionMinIntervalMs の間は鳴らし直さない)
+ *   systemSound.playCue("alert" / "caution", profile)  ルールのプロファイルで 1 クール鳴らす(WarningAlarm の合図を Main.qml が受ける)
  *   systemSound.soundOptions("click") / selectedSound / setSelectedSound / preview / rescan  設定画面用
  */
 #pragma once
@@ -41,6 +55,7 @@
 #include <QAudioOutput>
 #include <QElapsedTimer>
 #include <QEvent>
+#include <QHash>
 #include <QMediaPlayer>
 #include <QObject>
 #include <QPointer>
@@ -50,6 +65,7 @@
 #endif
 #include <QString>
 #include <QThread>
+#include <QTimer>
 #include <QStringList>
 #include <QUrl>
 #include <QVariant>
@@ -91,18 +107,18 @@ class SystemSound : public QObject {
     /// 注意音の電子音の設定(項目は synth と同じ。既定は控えめな 1 音)と、1 回分の長さ[ms]
     Q_PROPERTY(QVariantMap cautionSynth READ cautionSynth NOTIFY synthChanged)
     Q_PROPERTY(int cautionSynthLengthMs READ cautionSynthLengthMs NOTIFY synthChanged)
-    /// 警告音を繰り返す間隔[ms](WarningAlarm が使う)
+    /// 続けて鳴らす警告の、既定の「繰り返す間」[ms](鳴り終わってから次に鳴らし始めるまで)。プロファイルの intervalMs が無いときに使う
     Q_PROPERTY(int alertInterval READ alertInterval WRITE setAlertInterval NOTIFY synthChanged)
-    /// 警告音の鳴らし方。false: 間隔をあけて繰り返す / true: 警告がある間ずっと鳴らし続ける(保存する)
+    /// 続けて鳴らす警告の、既定の鳴らし方。false: 間をあけて繰り返す / true: ずっと鳴らし続ける。プロファイルの loop が無いときに使う(保存する)
     Q_PROPERTY(bool alertContinuous READ alertContinuous WRITE setAlertContinuous NOTIFY synthChanged)
-    /// 警告が鳴っている(確認されていない警告がある)か。「ずっと鳴らす」のとき、true の間ループ再生する(Main.qml が流し込む)
+    /// 続けて鳴らす警告がある(鳴らす)か。true の間、alertProfile の鳴らし方で鳴らし続ける(Main.qml が WarningAlarm から流し込む)
     Q_PROPERTY(bool alertActive READ alertActive WRITE setAlertActive NOTIFY alertActiveChanged)
     /**
-     * 今鳴らしている警告の「ルール別の音」の id(空 = 設定「効果音」で選んだ警告音)。警告・注意のルールごとに音を変えられる。
-     * id は soundOptions("alert") の id と同じ("none" / "synth" / "builtin:…" / "user:…")。
-     * 警告音を鳴らす元(WarningAlarm)が、いちばん新しい警告の音を流し込む(Main.qml)。保存はしない(ルール側が持つ)。
+     * 今続けて鳴らす警告の音のプロファイル(項目はファイル先頭の説明のとおり。空 = すべて設定どおりの警告音)。
+     * 警告・注意のルールごとに、音・電子音・回数・間・鳴らし方を変えられる。
+     * 鳴らす元(WarningAlarm)が、いちばん新しい警告のプロファイルを流し込む(Main.qml)。保存はしない(ルール側が持つ)。
      */
-    Q_PROPERTY(QString alertSound READ alertSound WRITE setAlertSound NOTIFY alertSoundChanged)
+    Q_PROPERTY(QVariantMap alertProfile READ alertProfile WRITE setAlertProfile NOTIFY alertProfileChanged)
 
 public:
     /**
@@ -167,23 +183,33 @@ public:
     void setAlertContinuous(bool on);
     bool alertActive() const { return alertActive_; }
     void setAlertActive(bool on);
-    QString alertSound() const { return alertSound_; }
-    void setAlertSound(const QString &id);
+    QVariantMap alertProfile() const { return alertProfile_; }
+    void setAlertProfile(const QVariantMap &profile);
 
     /**
-     * @brief ルール別の注意音を 1 回鳴らす。play("caution") と同じ間引き・「なし」の扱い。
-     * @param id 鳴らす音の id(soundOptions("caution") の id)。空なら設定「効果音」で選んだ注意音。
-     *           ルールごとに音が違っても、続けて呼ばれたときに前の音を切らないよう、間引くときは音を差し替えない
+     * @brief プロファイルの音を 1 クールだけ鳴らす(「出たとき」「アプリ開始時」のルール用)。
+     * 警告(alert)は、続けて鳴らす警告(alertActive)が鳴っている間は何もしない(そちらに任せる)。
+     * 注意(caution)は、play("caution") と同じ間引き(続けて呼ばれたときに前の音を切らない)。
+     * @param category "alert"(警告音)/ "caution"(注意音)。どちらの音の一覧・既定の設定を使うか
+     * @param profile ファイル先頭の説明のプロファイル(空 = 設定どおり)
      */
-    Q_INVOKABLE void playCaution(const QString &id);
+    Q_INVOKABLE void playCue(const QString &category, const QVariantMap &profile);
+
+    /** @brief プロファイルの音を、試聴として 1 クール鳴らす(ずっと鳴らす指定でも 1 クールだけ)。 */
+    Q_INVOKABLE void previewCue(const QString &category, const QVariantMap &profile);
 
     /**
-     * @brief ルール別の警告音を 1 回(1 クール)だけ鳴らす。「一定間隔で鳴らす」「アプリ開始時に鳴らす」ルール用。
-     * 消音するまで鳴らし続ける警告(alertActive)とは別で、「ずっと鳴らす」で鳴らしている間は何もしない(そちらに任せる)。
-     * @param id 鳴らす音の id(soundOptions("alert") の id)。空なら設定「効果音」で選んだ警告音。
-     *           鳴らした後の警告音は、次に消音まで鳴らす警告が来たときに、その警告の音へ戻す
+     * @brief プロファイルを、設定画面に出す値へ解決する(設定どおりの項目は今の設定で埋める)。
+     * @return { sound(id), synth(電子音の設定), isSynth, count, gapMs, loop("interval" / "continuous"), intervalMs, durationMs(1 クールの長さ) }
+     *         count / gapMs は電子音なら「音の数」「音と音の間」、WAV なら「回数」「回数の間」
      */
-    Q_INVOKABLE void playAlertOnce(const QString &id);
+    Q_INVOKABLE QVariantMap resolvedCue(const QString &category, const QVariantMap &profile);
+
+    /** @brief カテゴリの既定の 1 クールの回数・間(WAV の分。電子音は synth の pulses / gapMs)。 */
+    Q_INVOKABLE int soundCount(const QString &category) const;
+    Q_INVOKABLE void setSoundCount(const QString &category, int count);
+    Q_INVOKABLE int soundGapMs(const QString &category) const;
+    Q_INVOKABLE void setSoundGapMs(const QString &category, int ms);
 
     /** @brief フォルダを読み直す(ユーザーフォルダへ WAV を足したとき)。 */
     Q_INVOKABLE void rescan();
@@ -198,7 +224,7 @@ signals:
     /** @brief 合成音の設定・繰り返す間隔が変わったとき。 */
     void synthChanged();
     void alertActiveChanged();
-    void alertSoundChanged();
+    void alertProfileChanged();
 
 protected:
     /** @brief パネルへの触れ/離れを監視し、触れた瞬間に 1 回だけ操作音を鳴らす。常に false(イベントは消費しない)。 */
@@ -219,16 +245,43 @@ private:
     bool &mutedOf(const QString &category);
     /** @brief カテゴリの選択に従って再生器へ音を読み込む(「なし」なら空にする)。ルール別の音があれば、そちらを読み込む。 */
     void loadCategory(const QString &category);
-    /** @brief カテゴリで今鳴らす音の id。ルール別の音(alertSound_ / cautionSound_)があればそれ、無ければ設定で選んだ音。 */
-    QString effectiveSound(const QString &category) const;
+    /** @brief 再生器(チャンネル)に今読み込む音のプロファイル。警告は 1 クールだけ鳴らす分(shotProfile_)か続けて鳴らす分(alertProfile_)、注意は cautionProfile_、ほかは空。 */
+    QVariantMap profileOf(const QString &category) const;
+    /** @brief 警告の再生器に読み込む音を引くカテゴリ("alert" / "caution")。1 クールだけ鳴らす分は常に "alert"、続けて鳴らす分は alertProfile の category。 */
+    QString soundCategoryOf(const QString &channel) const;
     /** @brief id を再生する URL にする。見つからなければ空(既定の音だけはリソースの音を返す)。 */
     QUrl urlFor(const QString &category, const QString &id) const;
-    /** @brief 保存した合成音の設定を読む(無い項目は既定値)。 */
+    /** @brief 保存した合成音の設定と、カテゴリごとの回数・間を読む(無い項目は既定値)。 */
     void loadSynth();
-    /** @brief カテゴリ("alert" / "caution")の合成音の設定から WAV を作り、そのカテゴリに合成音を選んでいれば読み込み直す。 */
-    void rebuildSynth(const QString &category);
-    /** @brief 「ずっと鳴らす」のループ再生を、alertActive / alertContinuous に合わせて始める・止める。 */
+
+    /// 1 クール分の音(再生する URL と長さ)。url が空なら「なし」(鳴らさない)
+    struct Cue {
+        QUrl url;
+        int durationMs = 0; ///< 1 クールの長さ[ms](わからなければ 0)
+        int loops = 1;      ///< 再生器の繰り返し回数。回数ぶんの WAV を作れない形式のときだけ 1 より大きい(間は入らない)
+    };
+    /// 電子音の設定(カテゴリの設定に、プロファイルの synth・count・gapMs を重ねたもの。範囲に丸める)
+    QVariantMap synthParamsFor(const QString &category, const QVariantMap &profile) const;
+    /**
+     * @brief プロファイルの 1 クール分の音を用意する。電子音と、回数ぶん並べる WAV は、WAV を作ってキャッシュする。
+     * @param seamless ループ再生するか(電子音はつなぎ目で途切れないよう末尾の無音を付けない)
+     */
+    Cue cueFor(const QString &category, const QVariantMap &profile, bool seamless);
+    /** @brief cueCache_ を作った順に数え、多くなったら古い WAV を消す(いま読み込んでいる・試聴中のものは消さない)。 */
+    void trimCueCache();
+    /** @brief 続けて鳴らす警告の、鳴らし方("continuous" / "interval")と繰り返す間[ms](プロファイルに無ければ既定の設定)。 */
+    bool alertLoopContinuous() const;
+    int alertLoopIntervalMs() const;
+    /** @brief 続けて鳴らす警告を、alertActive・alertProfile に合わせて始める・止める・鳴らし直す。 */
     void updateAlertLoop();
+    /** @brief 続けて鳴らす警告を止める(ループ・繰り返しの待ちを止める)。 */
+    void stopAlertLoop();
+    /** @brief 設定が変わった種類の再生器を読み込み直す(続けて鳴らしている警告が同じ一覧の音なら、鳴らし直す)。 */
+    void refreshChannels(const QString &category);
+    /** @brief 続けて鳴らす警告の音を読み込み直し(プロファイルが変わった)、鳴っていれば新しい音で鳴らし直す。 */
+    void reloadAlert();
+    /** @brief 続けて鳴らす警告を 1 クール鳴らし、「間をあけて繰り返す」なら次の 1 クールを待つ。 */
+    void playAlertCool();
     /** @brief フォルダ内の、カテゴリで使える音のファイル名(名前順)。起動音は WAV と MP3、ほかは WAV だけ。 */
     static QStringList soundFiles(const QString &directory, const QString &category);
     /** @brief カテゴリで MP3 を使えるか(起動音だけ)。 */
@@ -271,14 +324,25 @@ private:
     bool alertContinuous_ = false;
     bool alertActive_ = false;
     bool alertLooping_ = false; ///< 「ずっと鳴らす」でループ再生している
-    QString alertSound_;        ///< 今の警告のルール別の音の id(空 = 設定どおり)
-    bool alertShotActive_ = false; ///< playAlertOnce の音を読み込んでいる(次に消音まで鳴らす警告が来たら alertSound_ へ戻す)
-    QString alertShotSound_;    ///< playAlertOnce で鳴らした音の id(空 = 設定どおり)
-    QString cautionSound_;      ///< 前に鳴らした注意音のルール別の音の id(空 = 設定どおり)
-    int synthSerial_ = 0;   ///< 作り直すたびに増やす(同じファイル名だと再生器が読み直さないため、名前を変える)
-    QString synthPath_;     ///< 今の合成音(警告音)の WAV
+    QVariantMap alertProfile_;  ///< 続けて鳴らす警告の音のプロファイル(空 = 設定どおり)
+    bool alertDirty_ = true;    ///< 警告の再生器の音が、今の alertProfile_ と合っていない(次に鳴らし始めるとき読み込み直す)
+    bool alertCycling_ = false; ///< 「間をあけて繰り返す」で鳴らしている(次の 1 クールを alertTimer_ で待つ)
+    QTimer alertTimer_;         ///< 続けて鳴らす警告の、次の 1 クールまでの待ち(UI スレッド)
+    int alertCueMs_ = 0;        ///< 警告の再生器に読み込んでいる音の 1 クールの長さ[ms]
+    int alertCueLoops_ = 1;     ///< 警告の再生器に読み込んでいる音の繰り返し回数(ループ再生を止めたあと、この値へ戻す)
+    bool alertShotActive_ = false; ///< playCue で 1 クールだけ鳴らす警告の音を読み込んでいる(続けて鳴らす警告が来たら alertProfile_ の音へ戻す)
+    QVariantMap shotProfile_;   ///< playCue("alert") で鳴らした音のプロファイル
+    QVariantMap cautionProfile_;///< 前に鳴らした注意音のプロファイル
     QVariantMap cautionSynth_;  ///< 注意音の合成音の設定
-    QString cautionSynthPath_;  ///< 今の合成音(注意音)の WAV
+    struct CueSetting {
+        int count = 1;     ///< 1 クールの回数
+        int gapMs = 200;   ///< 回数の間[ms]
+    };
+    QHash<QString, CueSetting> cueSettings_; ///< カテゴリごとの既定の回数・間(WAV の分。電子音は synth の pulses / gapMs を使う)
+    QHash<QString, Cue> cueCache_;           ///< 作った 1 クール分の音(キー = 音の種類・設定)
+    QStringList cueOrder_;                   ///< cueCache_ のキーを作った順に並べたもの(古いものから消す)
+    QHash<QString, QUrl> loadedUrl_;         ///< 再生器ごと(click / start / alert / caution)に読み込んでいる URL(消さないための控え)
+    QUrl previewUrl_;                        ///< 試聴に読み込んでいる URL
 
     /** @brief 指/マウスの押下状態からラッチを更新する。押下が始まった瞬間だけ操作音を鳴らし、全部離れたら解除する。 */
     void updateTouchLatch();
