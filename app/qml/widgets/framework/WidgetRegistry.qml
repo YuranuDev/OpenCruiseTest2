@@ -248,7 +248,7 @@ QtObject {
     function gaugeConfig(extra) {
         return Object.assign({ style: "both", dialStyle: "classic", startAngle: -135, endAngle: 135,
                                autoLabelPosition: true, needleTail: true, hubSize: 16, hubColor: "panel",
-                               needleColor: "theme", showIcon: true }, extra)
+                               needleColor: "theme", showIcon: true, blinkInterval: 0.76, blinkSmooth: true }, extra)
     }
 
     // ---- 種類の一覧 ----
@@ -440,7 +440,8 @@ QtObject {
                 description: "水温・油温・電圧など、いくつかの値を細いバーで縦に並べる(監視用)",
                 component: multiComp, settings: multiSettings,
                 defaultSize: { w: 3, h: 3 }, minSize: { w: 2, h: 2 }, maxSize: { w: 8, h: 6 },
-                defaultConfig: { items: ["coolant", "oilTemp", "voltage"], showBars: true },
+                defaultConfig: { items: ["coolant", "oilTemp", "voltage"], showBars: true,
+                                 blinkInterval: 0.76, blinkSmooth: true },
                 dragStart: "hold", mock: true
             },
             {
@@ -449,7 +450,8 @@ QtObject {
                 component: lampsComp, settings: lampsSettings,
                 defaultSize: { w: 4, h: 2 }, minSize: { w: 2, h: 1 }, maxSize: { w: 12, h: 6 },
                 defaultConfig: { items: ["coolant", "oilTemp", "oilPressure", "voltage", "fuel", "dtc", "mil", "seatbelt"],
-                                 lampStyle: "readable", okStyle: "green", showNames: true, showValues: true, hideNoData: false },
+                                 lampStyle: "readable", okStyle: "green", showNames: true, showValues: true, hideNoData: false,
+                                 blinkInterval: 0.76, blinkSmooth: true },
                 dragStart: "hold", mock: true
             },
             {

@@ -13,13 +13,12 @@ WidgetBase {
     readonly property real m: root.innerMargin
     readonly property bool anyAlert: { AlertRules.stateRevision; return items.some(k => AlertRules.levelFor(k) === 2) }
 
-    property real blink: 1
-    SequentialAnimation on blink {
-        running: root.anyAlert && root.onScreen && !root.lifting
-        loops: Animation.Infinite
-        NumberAnimation { to: 0.35; duration: 380; easing.type: Easing.InOutSine }
-        NumberAnimation { to: 1.0; duration: 380; easing.type: Easing.InOutSine }
-        onRunningChanged: if (!running) root.blink = 1
+    readonly property real blink: blinkEffect.value
+    WidgetBlinkEffect {
+        id: blinkEffect
+        active: root.anyAlert && root.onScreen && !root.lifting
+        periodSeconds: Number(root.config.blinkInterval) || 0.76
+        smooth: root.config.blinkSmooth !== false
     }
 
     Text {

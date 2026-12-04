@@ -637,6 +637,10 @@ WidgetSettingsBase {
                 onToggled: (v) => root.edit("showAlerts", v)
             }
         }
+        WidgetBlinkSettings {
+            config: root.config
+            onEdited: (key, value) => root.edit(key, value)
+        }
         // 件数だけを model にする(値を変えるたびに作り直さない。長押しの連続変化が途切れないように)
         Repeater {
             model: root.metricRules.length

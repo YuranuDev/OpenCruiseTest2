@@ -172,6 +172,8 @@ qt_add_qml_module(opencruise
         qml/widgets/decoration/DecorationEffects.qml
         qml/widgets/framework/WidgetSettingsBase.qml
         qml/widgets/framework/WidgetSettingsGroup.qml
+        qml/widgets/framework/WidgetBlinkEffect.qml
+        qml/widgets/framework/WidgetBlinkSettings.qml
         qml/widgets/framework/WidgetSettingsDialog.qml
         qml/widgets/framework/WidgetPicker.qml
         qml/settings/WSStepper.qml

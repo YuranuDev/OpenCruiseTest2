@@ -60,6 +60,15 @@ WidgetSettingsBase {
     }
 
     WidgetSettingsGroup {
+        title: "点滅"
+        icon: "autorenew"
+        WidgetBlinkSettings {
+            config: root.config
+            onEdited: (key, value) => root.edit(key, value)
+        }
+    }
+
+    WidgetSettingsGroup {
         title: "並べる値"
         icon: "list"
 

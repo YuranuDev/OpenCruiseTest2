@@ -453,13 +453,12 @@ WidgetBase {
     onUnitDefChanged: resetPeak()
 
     // 点滅(警告中だけ動かす)
-    property real blink: 1
-    SequentialAnimation on blink {
-        running: root.alerting && !root.lifting && root.onScreen   // 点滅は表示だけ(警告・注意そのものは続く)
-        loops: Animation.Infinite
-        NumberAnimation { to: 0.35; duration: 380; easing.type: Easing.InOutSine }
-        NumberAnimation { to: 1.0; duration: 380; easing.type: Easing.InOutSine }
-        onRunningChanged: if (!running) root.blink = 1
+    readonly property real blink: blinkEffect.value
+    WidgetBlinkEffect {
+        id: blinkEffect
+        active: root.alerting && !root.lifting && root.onScreen   // 点滅は表示だけ(警告・注意そのものは続く)
+        periodSeconds: Number(root.config.blinkInterval) || 0.76
+        smooth: root.config.blinkSmooth !== false
     }
 
     // ---------------------------------------------------------------- 警告音の消音・操作のリンク

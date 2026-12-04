@@ -30,4 +30,13 @@ WidgetSettingsBase {
             }
         }
     }
+
+    WidgetSettingsGroup {
+        title: "点滅"
+        icon: "autorenew"
+        WidgetBlinkSettings {
+            config: root.config
+            onEdited: (key, value) => root.edit(key, value)
+        }
+    }
 }

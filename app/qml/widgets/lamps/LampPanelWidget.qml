@@ -62,13 +62,13 @@ WidgetBase {
     readonly property int rowsN: Math.ceil(Math.max(1, shown.length) / cols)
 
     readonly property bool anyWarn: { shownKey; return shown.some(k => levelOf(k) === 2) }
-    property real blink: 1
-    SequentialAnimation on blink {
-        running: root.anyWarn && root.onScreen && !root.lifting
-        loops: Animation.Infinite
-        NumberAnimation { to: 0.3; duration: 380; easing.type: Easing.InOutSine }
-        NumberAnimation { to: 1.0; duration: 380; easing.type: Easing.InOutSine }
-        onRunningChanged: if (!running) root.blink = 1
+    readonly property real blink: blinkEffect.value
+    WidgetBlinkEffect {
+        id: blinkEffect
+        active: root.anyWarn && root.onScreen && !root.lifting
+        periodSeconds: Number(root.config.blinkInterval) || 0.76
+        smooth: root.config.blinkSmooth !== false
+        lowValue: 0.3
     }
 
     // 何も無いとき
