@@ -227,7 +227,8 @@ QtObject {
         soundingTitles = unique.map(e => e.title)
         soundingCount = unique.length
         // 鳴らすのは、いちばん新しい警告のプロファイル。プロファイル → 数の順に変える(Main.qml が alertProfile を先に流してから alertActive を流すため)
-        topProfile = audible.length > 0 ? audible[0].profile : ({})
+        // 鳴らすものが無くなったときは、プロファイルを空に戻さず前のままにする(空にすると、止まる直前に既定の音へ読み込み直して 1 回鳴ってしまう)
+        if (audible.length > 0) topProfile = audible[0].profile
         audibleCount = audible.length
         ++revision
     }
