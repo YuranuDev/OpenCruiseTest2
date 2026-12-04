@@ -152,7 +152,8 @@ private:
     void save(const QString &key, const QVariant &value);
     void updateReverse();
     void updateShown();
-    void updateCamera();
+    void updateCamera();       // 起動・停止を予約する(重い処理を、画面を出した後・戻した後に回す)
+    void applyCamera();        // 予約を受けて、カメラを実際に起動する
     void startCamera(const QCameraDevice &device);
     void stopCamera();
     void setCameraState(const QString &state, const QString &error = QString());
@@ -170,6 +171,8 @@ private:
     bool dismissed_ = false;
     bool holding_ = false;          // バック信号が切れた後、戻るまで待っている間
     QTimer holdTimer_;
+    QTimer startTimer_;             // カメラの起動を少し遅らせる(先に黒い画面を描かせて、固まって見えないように)
+    QTimer stopTimer_;              // カメラの停止を少し遅らせる(戻る描画の邪魔をしない。すぐ再びバックなら開き直さない)
     QString deviceId_;              // 保存してある機器の id(空なら自動)
     QString deviceName_;            // 保存してある機器の名前(見つからないときの表示用)
     bool mirror_ = false;

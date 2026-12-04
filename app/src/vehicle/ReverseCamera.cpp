@@ -73,6 +73,14 @@ ReverseCamera::ReverseCamera(QObject *parent) : QObject(parent) {
         holding_ = false;
         updateShown();
     });
+    // カメラを開く・閉じる処理は GUI スレッドを数百 ms 止めることがある。画面の切り替え(フェード)と重ならないよう、
+    // 起動は画面を出してから少し後、停止は画面を戻してから少し後にする
+    startTimer_.setSingleShot(true);
+    connect(&startTimer_, &QTimer::timeout, this, [this]() { applyCamera(); });
+    stopTimer_.setSingleShot(true);
+    connect(&stopTimer_, &QTimer::timeout, this, [this]() {
+        if (!(shown_ || keepWarm_)) stopCamera();
+    });
     connect(&mediaDevices_, &QMediaDevices::videoInputsChanged, this, [this]() { refreshDevices(); });
 
     devices_ = QMediaDevices::videoInputs();
@@ -331,11 +339,21 @@ void ReverseCamera::setCameraState(const QString &state, const QString &error) {
 }
 
 void ReverseCamera::updateCamera() {
-    const bool want = shown_ || keepWarm_;
-    if (!want) {
-        stopCamera();
+    if (shown_ || keepWarm_) {
+        stopTimer_.stop();
+        if (!startTimer_.isActive()) startTimer_.start(shown_ ? 80 : 0);
         return;
     }
+    startTimer_.stop();
+    if (camera_ == nullptr) {
+        stopCamera();   // 動かしていないので、状態を整えるだけ(重くない)
+        return;
+    }
+    if (!stopTimer_.isActive()) stopTimer_.start(600);
+}
+
+void ReverseCamera::applyCamera() {
+    if (!(shown_ || keepWarm_)) return;   // 待っている間に、いらなくなった
     const QCameraDevice device = selectedDevice();
     if (device.isNull()) {
         stopCamera();
