@@ -66,6 +66,12 @@ class ReverseCamera : public QObject {
     Q_PROPERTY(bool mirror READ mirror WRITE setMirror NOTIFY settingsChanged)
     /** ガイド線(距離の目安)を出す */
     Q_PROPERTY(bool guides READ guides WRITE setGuides NOTIFY settingsChanged)
+    /** ガイド線の奥行き感(0〜100。0 = 平行、大きいほど奥で強くすぼまる。標準 50) */
+    Q_PROPERTY(int guideDepth READ guideDepth WRITE setGuideDepth NOTIFY settingsChanged)
+    /** ガイド線の幅(50〜150 %。標準 100) */
+    Q_PROPERTY(int guideWidth READ guideWidth WRITE setGuideWidth NOTIFY settingsChanged)
+    /** ガイド線の長さ(50〜150 %。標準 100) */
+    Q_PROPERTY(int guideLength READ guideLength WRITE setGuideLength NOTIFY settingsChanged)
     /** 画面を埋める(はみ出しは切る)。false なら全体を表示(余りは黒) */
     Q_PROPERTY(bool fill READ fill WRITE setFill NOTIFY settingsChanged)
     /** 常にカメラを動かしておき、すぐに映す */
@@ -102,6 +108,12 @@ public:
     void setMirror(bool on);
     bool guides() const { return guides_; }
     void setGuides(bool on);
+    int guideDepth() const { return guideDepth_; }
+    void setGuideDepth(int v);
+    int guideWidth() const { return guideWidth_; }
+    void setGuideWidth(int v);
+    int guideLength() const { return guideLength_; }
+    void setGuideLength(int v);
     bool fill() const { return fill_; }
     void setFill(bool on);
     bool keepWarm() const { return keepWarm_; }
@@ -119,6 +131,8 @@ public:
     Q_INVOKABLE void setPreview(bool on);
     /** @brief 今のバックの間だけ映像を閉じる(次にバックへ入れたらまた出す)。確認中ならやめる。 */
     Q_INVOKABLE void dismiss();
+    /** @brief ガイド線の形(奥行き・幅・長さ)を標準に戻す。 */
+    Q_INVOKABLE void resetGuideShape();
     /** @brief カメラの一覧を読み直す。 */
     Q_INVOKABLE void refreshDevices();
 
@@ -160,6 +174,9 @@ private:
     QString deviceName_;            // 保存してある機器の名前(見つからないときの表示用)
     bool mirror_ = false;
     bool guides_ = true;
+    int guideDepth_ = 50;
+    int guideWidth_ = 100;
+    int guideLength_ = 100;
     bool fill_ = false;
     bool keepWarm_ = false;
 
