@@ -29,6 +29,13 @@
  *   WAV を回数ぶん並べた音と電子音は、鳴らす前に WAV を作ってキャッシュフォルダに置く(同じ内容は作り直さない)。
  *   WAV でも MP3 でも、並べられない形式(PCM 以外)は、回数ぶん繰り返すだけ(間は入らない)。
  *
+ * 警告・注意が重なったときの音(音は常に 1 つ。重ならない):
+ *   - 続けて鳴らす音が鳴っている間は、1 クールだけの注意音(playCue caution)は見送る。警告の 1 クールが鳴っている間も見送る
+ *   - 警告が鳴り始めたら、鳴っている注意音は止める
+ *   - 続けて鳴らす「警告」の音が鳴っている間の警告の 1 クール(playCue alert)は、すでに鳴っているので見送る
+ *   - 続けて鳴らす「注意」の音が鳴っているときの警告の 1 クールは、割り込ませて鳴らし、鳴り終わったら注意の音へ戻す
+ *   どの音を続けて鳴らすか(alertProfile)は、WarningAlarm が「警告 > 注意、同じ段階なら新しいもの」で決める
+ *
  * 続けて鳴らす警告(alertActive)は SystemSound が受け持つ。alertProfile の loop が
  *   "interval": 1 クール鳴らし、鳴り終わってから intervalMs あけて、また 1 クール(警告がある間くり返す)
  *   "continuous": 警告がある間、1 クールを途切れずにループ再生し続ける。電子音はつなぎ目で途切れないよう、
@@ -315,6 +322,8 @@ private:
     bool startMuted_ = false;  ///< 起動音に「なし」を選んでいる
     bool alertMuted_ = false;  ///< 警告音に「なし」を選んでいる
     bool cautionMuted_ = false; ///< 注意音に「なし」を選んでいる
+    QElapsedTimer sinceAlertShot_; ///< 前に警告の 1 クールを鳴らしてから(鳴っている間は注意の 1 クールを重ねない)
+    int lastShotCueMs_ = 0;      ///< その 1 クールの長さ[ms]
     QElapsedTimer sinceCaution_; ///< 前に注意音を鳴らしてから(いくつものメーターが同時に注意になっても 1 回だけ鳴らす)
     QElapsedTimer sinceClick_;
     int revision_ = 0;

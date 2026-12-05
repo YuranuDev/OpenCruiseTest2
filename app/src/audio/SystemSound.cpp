@@ -987,8 +987,15 @@ void SystemSound::setAlertProfile(const QVariantMap &profile) {
 
 void SystemSound::playCue(const QString &category, const QVariantMap &profile) {
     if (category == kAlert) {
+        bool resumeLoop = false;
         if (alertActive_) {
-            return;   // 続けて鳴らす警告が鳴っている間は、そちらに任せる
+            // 続けて鳴らす「警告」が鳴っている間は、そちらに任せる(すでに警告が鳴っている)
+            if (alertProfile_.value(QStringLiteral("category")).toString() != kCaution) {
+                return;
+            }
+            // 続けて鳴らす「注意」が鳴っているときは、警告を優先して 1 クール割り込ませ、鳴り終わったら注意の音へ戻す
+            stopAlertLoop();
+            resumeLoop = true;
         }
         if (!alertShotActive_ || profile != shotProfile_) {
             alertShotActive_ = true;
@@ -996,13 +1003,34 @@ void SystemSound::playCue(const QString &category, const QVariantMap &profile) {
             loadCategory(kAlert);
         }
         if (alertMuted_) {
+            if (resumeLoop) {
+                updateAlertLoop();   // 鳴らす音が無いので、注意の音へすぐ戻す
+            }
             return;
         }
+        // 警告が鳴っている間は、注意の 1 クールを重ねない(鳴っていたら止める)
+        sinceAlertShot_.restart();
+        lastShotCueMs_ = alertCueMs_;
         onAudio([this]() {
+            caution_->stop();
             alert_->stop(); // 前の 1 回が残っていても頭から鳴らし直す
             playEffect(alert_, alertPending_);
         });
+        if (resumeLoop) {
+            QTimer::singleShot(std::max(100, alertCueMs_) + 150, this, [this]() {
+                if (alertActive_ && alertShotActive_) {
+                    updateAlertLoop();   // 注意の続けて鳴らす音へ戻す
+                }
+            });
+        }
     } else if (category == kCaution) {
+        // 続けて鳴らす音(警告・注意)が鳴っている間と、警告の 1 クールが鳴っている間は、注意音を重ねない
+        if (alertActive_ && !alertMuted_) {
+            return;
+        }
+        if (sinceAlertShot_.isValid() && sinceAlertShot_.elapsed() < lastShotCueMs_) {
+            return;
+        }
         // いくつかのメーターが同時に注意になっても、まとめて 1 回だけ鳴らす。間引くときは音を差し替えない(鳴っている前の注意音を切らないため)
         if (sinceCaution_.isValid() && sinceCaution_.elapsed() < kCautionMinIntervalMs) {
             return;
@@ -1067,6 +1095,9 @@ void SystemSound::updateAlertLoop() {
     if (alertMuted_) {
         stopAlertLoop();
         return;
+    }
+    if (alertProfile_.value(QStringLiteral("category")).toString() != kCaution) {
+        onAudio([this]() { caution_->stop(); });   // 警告が鳴り始めたら、鳴っている注意音は止める
     }
     if (alertLoopContinuous()) {
         alertTimer_.stop();
