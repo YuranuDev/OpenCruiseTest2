@@ -4,6 +4,7 @@
  */
 #include "ReverseCamera.h"
 
+#include "CameraWorker.h"
 #include "core/Log.h"
 
 #include <QCameraFormat>
@@ -73,8 +74,18 @@ ReverseCamera::ReverseCamera(QObject *parent) : QObject(parent) {
         holding_ = false;
         updateShown();
     });
-    // カメラを開く・閉じる処理は GUI スレッドを数百 ms 止めることがある。画面の切り替え(フェード)と重ならないよう、
-    // 起動は画面を出してから少し後、停止は画面を戻してから少し後にする
+    // カメラは専用スレッドで動かす(開く・起動・停止が GUI スレッドを止めないように)
+    worker_ = new CameraWorker;   // 親は付けない(スレッドへ移すため)。終了時に deleteLater
+    worker_->moveToThread(&workerThread_);
+    connect(&workerThread_, &QThread::finished, worker_, &QObject::deleteLater);
+    connect(worker_, &CameraWorker::stateChanged, this, &ReverseCamera::onWorkerState);
+    connect(worker_, &CameraWorker::firstFrame, this, [this](int generation) {
+        if (generation == generation_ && cameraOpen_) setReceiving(true);
+    });
+    workerThread_.start();
+
+    // 起動の予約は次のイベントループへ回す(画面の切り替えの処理と同じ呼び出しの中で始めない)。
+    // 停止は少し遅らせる(切り返しですぐ再びバックに入れたら、開き直さずにそのまま映す)
     startTimer_.setSingleShot(true);
     connect(&startTimer_, &QTimer::timeout, this, [this]() { applyCamera(); });
     stopTimer_.setSingleShot(true);
@@ -93,7 +104,13 @@ ReverseCamera::ReverseCamera(QObject *parent) : QObject(parent) {
     updateCamera();   // keepWarm なら起動時から動かしておく
 }
 
-ReverseCamera::~ReverseCamera() { stopCamera(); }
+ReverseCamera::~ReverseCamera() {
+    stopCamera();
+    // 止める指示が終わってからスレッドを閉じる(作業役はスレッドの終了で消える)
+    QMetaObject::invokeMethod(worker_, [w = worker_]() { w->stop(); }, Qt::BlockingQueuedConnection);
+    workerThread_.quit();
+    workerThread_.wait();
+}
 
 void ReverseCamera::save(const QString &key, const QVariant &value) {
     openStore().setValue(key, value);
@@ -202,7 +219,7 @@ void ReverseCamera::refreshDevices() {
     log::info("CAMERA", QStringLiteral("video inputs changed: %1").arg(names.isEmpty() ? QStringLiteral("none") : names.join(QStringLiteral(", "))));
     emit devicesChanged();
     // 動かしているカメラが抜けたら止める。選んでいたカメラが戻ったら動かす
-    if (camera_ != nullptr) {
+    if (cameraOpen_) {
         const bool stillThere = std::any_of(devices_.begin(), devices_.end(), [this](const QCameraDevice &d) { return d.id() == cameraId_; });
         if (!stillThere) {
             log::warn("CAMERA", QStringLiteral("the active camera was disconnected"));
@@ -310,18 +327,11 @@ void ReverseCamera::setKeepWarm(bool on) {
 // ---------------------------------------------------------------- カメラの動かし方
 void ReverseCamera::setVideoOutput(QObject *output) {
     output_ = output;
-    session_.setVideoOutput(output);
-    // 最初のフレームが届いたことを知るため、出し先(VideoOutput)の videoSink を見る
-    QObject::disconnect(frameConnection_);
+    // 映像は、作業役のスレッドから QML の VideoOutput が持つ受け口(videoSink)へ渡す
     QVideoSink *sink = output ? output->property("videoSink").value<QVideoSink *>() : nullptr;
-    if (sink == nullptr) sink = session_.videoSink();
-    if (sink != nullptr) {
-        frameConnection_ = connect(sink, &QVideoSink::videoFrameChanged, this, [this](const QVideoFrame &frame) {
-            if (!receiving_ && camera_ != nullptr && frame.isValid()) setReceiving(true);
-        });
-    } else {
-        log::warn("CAMERA", QStringLiteral("no video sink on the output; the view is shown when the camera becomes active"));
-    }
+    guiSink_ = sink;
+    if (sink == nullptr) log::warn("CAMERA", QStringLiteral("no video sink on the output; the camera video cannot be shown"));
+    QMetaObject::invokeMethod(worker_, [w = worker_, sink]() { w->setGuiSink(sink); }, Qt::QueuedConnection);
 }
 
 void ReverseCamera::setReceiving(bool on) {
@@ -341,11 +351,11 @@ void ReverseCamera::setCameraState(const QString &state, const QString &error) {
 void ReverseCamera::updateCamera() {
     if (shown_ || keepWarm_) {
         stopTimer_.stop();
-        if (!startTimer_.isActive()) startTimer_.start(shown_ ? 80 : 0);
+        if (!startTimer_.isActive()) startTimer_.start(0);
         return;
     }
     startTimer_.stop();
-    if (camera_ == nullptr) {
+    if (!cameraOpen_) {
         stopCamera();   // 動かしていないので、状態を整えるだけ(重くない)
         return;
     }
@@ -360,51 +370,47 @@ void ReverseCamera::applyCamera() {
         setCameraState(QStringLiteral("none"));
         return;
     }
-    if (camera_ != nullptr && cameraId_ == device.id()) return;   // もう動かしている
+    if (cameraOpen_ && cameraId_ == device.id()) return;   // もう動かしている
     stopCamera();
     startCamera(device);
 }
 
 void ReverseCamera::startCamera(const QCameraDevice &device) {
-    camera_ = new QCamera(device, this);
+    cameraOpen_ = true;
     cameraId_ = device.id();
+    const int generation = ++generation_;
     const QCameraFormat format = chooseFormat(device);
-    if (!format.isNull()) camera_->setCameraFormat(format);
     activeDescription_ = QStringLiteral("%1: %2").arg(device.description(), formatText(format));
-    connect(camera_, &QCamera::activeChanged, this, [this](bool active) {
-        if (active) {
-            log::info("CAMERA", QStringLiteral("camera started: %1").arg(activeDescription_));
-            setCameraState(QStringLiteral("active"));
-            // フレームを見られない(出し先が未登録・videoSink が無い)ときは、動き始めた時点で映す
-            if (!frameConnection_) setReceiving(true);
-        } else if (cameraState_ != QStringLiteral("error")) {
-            setCameraState(QStringLiteral("off"));
-        }
-    });
-    connect(camera_, &QCamera::errorOccurred, this, [this](QCamera::Error error, const QString &text) {
-        if (error == QCamera::NoError) return;
-        log::warn("CAMERA", QStringLiteral("camera error: %1").arg(text));
-        setCameraState(QStringLiteral("error"), text);
-    });
-    session_.setCamera(camera_);
     setReceiving(false);
     setCameraState(QStringLiteral("starting"));
     log::info("CAMERA", QStringLiteral("starting camera: %1 (%2)").arg(activeDescription_, idOf(device)));
-    camera_->start();
+    // 開く・起動は作業役のスレッドで行う(ここでは待たない)
+    QMetaObject::invokeMethod(worker_, [w = worker_, device, format, generation]() { w->start(device, format, generation); },
+                              Qt::QueuedConnection);
+}
+
+void ReverseCamera::onWorkerState(int generation, const QString &state, const QString &text) {
+    if (generation != generation_ || !cameraOpen_) return;   // 止めた・替えたあとの古い知らせ
+    if (state == QStringLiteral("active")) {
+        log::info("CAMERA", QStringLiteral("camera started: %1").arg(activeDescription_));
+        setCameraState(QStringLiteral("active"));
+    } else if (state == QStringLiteral("error")) {
+        log::warn("CAMERA", QStringLiteral("camera error: %1").arg(text));
+        setCameraState(QStringLiteral("error"), text);
+    } else if (cameraState_ != QStringLiteral("error")) {
+        setCameraState(QStringLiteral("off"));
+    }
 }
 
 void ReverseCamera::stopCamera() {
-    if (camera_ == nullptr) {
+    if (!cameraOpen_) {
         if (cameraState_ != QStringLiteral("none")) setCameraState(QStringLiteral("off"));
         return;
     }
-    QCamera *cam = camera_;
-    camera_ = nullptr;
+    cameraOpen_ = false;
     cameraId_.clear();
-    cam->disconnect(this);
-    cam->stop();
-    session_.setCamera(nullptr);
-    cam->deleteLater();
+    ++generation_;   // これ以降に届く古い知らせは捨てる
+    QMetaObject::invokeMethod(worker_, [w = worker_]() { w->stop(); }, Qt::QueuedConnection);
     setReceiving(false);
     log::info("CAMERA", QStringLiteral("camera stopped"));
     setCameraState(QStringLiteral("off"));

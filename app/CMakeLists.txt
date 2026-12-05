@@ -51,6 +51,7 @@ qt_add_executable(opencruise
     src/ui/ThemeSettings.cpp
     src/ui/ImageImporter.cpp
     src/vehicle/ReverseCamera.cpp
+    src/vehicle/CameraWorker.cpp
     src/audio/AudioSettings.cpp
     src/display/BrightnessController.cpp
     src/core/BootManager.cpp
@@ -172,8 +173,6 @@ qt_add_qml_module(opencruise
         qml/widgets/decoration/DecorationEffects.qml
         qml/widgets/framework/WidgetSettingsBase.qml
         qml/widgets/framework/WidgetSettingsGroup.qml
-        qml/widgets/framework/WidgetBlinkEffect.qml
-        qml/widgets/framework/WidgetBlinkSettings.qml
         qml/widgets/framework/WidgetSettingsDialog.qml
         qml/widgets/framework/WidgetPicker.qml
         qml/settings/WSStepper.qml
