@@ -10,6 +10,7 @@ Column {
 
     component Line: Row {
         id: line
+        readonly property real unit: Theme.uiScale   // インラインコンポーネントは外側の id を参照できない
         property string label: ""
         property alias stepper: st
         property real value: 0
@@ -17,12 +18,12 @@ Column {
         property real to: 100
         property real step: 10
         signal moved(real v)
-        spacing: 16 * root.unit
+        spacing: 16 * line.unit
         Text {
-            width: 150 * root.unit
+            width: 150 * line.unit
             anchors.verticalCenter: parent.verticalCenter
             font.family: Theme.fontFamily
-            font.pixelSize: 22 * root.unit
+            font.pixelSize: 22 * line.unit
             font.bold: true
             color: Theme.textPrimary
             text: line.label
