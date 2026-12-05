@@ -30,15 +30,18 @@
 #include <QCamera>
 #include <QCameraDevice>
 #include <QList>
-#include <QMediaCaptureSession>
 #include <QMediaDevices>
 #include <QObject>
 #include <QPointer>
 #include <QString>
+#include <QThread>
 #include <QStringList>
 #include <QTimer>
+#include <QVideoSink>
 
 namespace opencruise {
+
+class CameraWorker;
 
 class ReverseCamera : public QObject {
     Q_OBJECT
@@ -155,6 +158,7 @@ private:
     void updateCamera();       // 起動・停止を予約する(重い処理を、画面を出した後・戻した後に回す)
     void applyCamera();        // 予約を受けて、カメラを実際に起動する
     void startCamera(const QCameraDevice &device);
+    void onWorkerState(int generation, const QString &state, const QString &text);
     void stopCamera();
     void setCameraState(const QString &state, const QString &error = QString());
     void setReceiving(bool on);
@@ -185,15 +189,17 @@ private:
 
     QMediaDevices mediaDevices_;
     QList<QCameraDevice> devices_;
-    QMediaCaptureSession session_;
-    QCamera *camera_ = nullptr;
+    CameraWorker *worker_ = nullptr;    // カメラを動かす作業役(専用スレッドに置く。GUI スレッドを止めないため)
+    QThread workerThread_;
+    bool cameraOpen_ = false;           // カメラを動かす指示を出している間 true(実際に動き始めたかは cameraState)
+    int generation_ = 0;                // 起動・停止のたびに増やす世代番号(古い知らせを捨てる)
+    QPointer<QVideoSink> guiSink_;      // QML の VideoOutput の受け口
     QByteArray cameraId_;           // 動かしているカメラの id
     QPointer<QObject> output_;
     QString cameraState_ = QStringLiteral("off");
     QString cameraError_;
     QString activeDescription_;
     bool receiving_ = false;
-    QMetaObject::Connection frameConnection_;
 };
 
 } // namespace opencruise

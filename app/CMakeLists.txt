@@ -51,6 +51,7 @@ qt_add_executable(opencruise
     src/ui/ThemeSettings.cpp
     src/ui/ImageImporter.cpp
     src/vehicle/ReverseCamera.cpp
+    src/vehicle/CameraWorker.cpp
     src/audio/AudioSettings.cpp
     src/display/BrightnessController.cpp
     src/core/BootManager.cpp
