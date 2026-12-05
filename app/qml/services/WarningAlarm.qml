@@ -5,7 +5,12 @@
 //       いちばん新しいもののプロファイル(topProfile)を、Main.qml が systemSound.alertProfile へ流し、audibleCount を alertActive へ流す。
 //       間をあけて繰り返すか・ずっと鳴らすかは、そのプロファイルの loop(SystemSound が鳴らす)
 //   1 クールだけ(shot / caution): 合図(alertShot / cautionBeep)を Main.qml が受けて、systemSound.playCue で鳴らす
-// 複数のウィジェットが同時に警告しても、鳴らすのは 1 つのリズム(いちばん新しい警告のもの)で、重ならない。
+// 複数の警告・注意が同時にあるときの音の決め方(音は常に 1 つだけ。重ならない):
+//   1. 続けて鳴らす音(raise)は、警告 > 注意 の順で優先する。同じ段階なら、いちばん新しいものの音で鳴らす
+//      (後から出た注意が、鳴っている警告の音を奪わない。いちばん上のものが止まる・消音されたら、次のものの音へ移る)
+//   2. 続けて鳴らす音が鳴っている間は、1 クールだけの注意音(caution)は鳴らさない(SystemSound が見送る)
+//   3. 続けて鳴らす「注意」の音が鳴っているときに新しい警告(shot)が出たら、警告を 1 クール割り込ませて、終わったら注意の音へ戻す
+//   4. 続けて鳴らす「警告」の音が鳴っている間の警告(shot)は、すでに警告が鳴っているので見送る
 //
 // 音のプロファイル(profile): 警告・注意のルールごとの音の指定(項目は systemSound の説明のとおり。
 //   { category, sound, synth, count, gapMs, loop, intervalMs }。無い項目は 設定 > 音 > 効果音 のとおり)
@@ -47,7 +52,7 @@ QtObject {
     property var soundingTitles: []
     /// 音を鳴らす警告(消音できないものを含む。消音されたものは除く)の数。Main.qml が systemSound.alertActive へ流す
     property int audibleCount: 0
-    /// 音を鳴らす警告のうち、いちばん新しいものの音のプロファイル(空 = すべて設定どおり)。Main.qml が systemSound.alertProfile へ流す
+    /// 音を鳴らす警告のうち、いちばん優先するもの(警告 > 注意、同じ段階なら新しいもの)の音のプロファイル(空 = すべて設定どおり)。Main.qml が systemSound.alertProfile へ流す
     property var topProfile: ({})
 
     /// key → { title, acked, at, group, profile, ackable }
@@ -215,7 +220,9 @@ QtObject {
             if (!e.ackable || !e.acked) audible.push(e)
         }
         list.sort((a, b) => b.at - a.at)
-        audible.sort((a, b) => b.at - a.at)
+        // 鳴らす順: 警告(category が alert)を先に、注意は後。同じ段階なら新しいものを先に
+        const rank = e => e.profile && e.profile.category === "caution" ? 0 : 1
+        audible.sort((a, b) => rank(b) - rank(a) || b.at - a.at)
         // 同じ種類のメーターは 1 件にまとめる(新しいものを残す)
         const seen = {}
         const unique = list.filter(e => {
@@ -226,7 +233,7 @@ QtObject {
         })
         soundingTitles = unique.map(e => e.title)
         soundingCount = unique.length
-        // 鳴らすのは、いちばん新しい警告のプロファイル。プロファイル → 数の順に変える(Main.qml が alertProfile を先に流してから alertActive を流すため)
+        // 鳴らすのは、いちばん優先する警告(警告 > 注意、同じ段階なら新しいもの)のプロファイル。プロファイル → 数の順に変える(Main.qml が alertProfile を先に流してから alertActive を流すため)
         // 鳴らすものが無くなったときは、プロファイルを空に戻さず前のままにする(空にすると、止まる直前に既定の音へ読み込み直して 1 回鳴ってしまう)
         if (audible.length > 0) topProfile = audible[0].profile
         audibleCount = audible.length
