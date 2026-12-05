@@ -161,6 +161,8 @@ qt_add_qml_module(opencruise
         qml/widgets/graph/GraphWidget.qml
         qml/widgets/graph/GraphSettings.qml
         qml/widgets/framework/WidgetBase.qml
+        qml/widgets/framework/WidgetBlinkEffect.qml
+        qml/widgets/framework/WidgetBlinkSettings.qml
         qml/widgets/framework/WidgetHost.qml
         qml/widgets/framework/WidgetArea.qml
         qml/widgets/framework/WidgetEditBar.qml
