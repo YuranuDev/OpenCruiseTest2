@@ -5,12 +5,24 @@
 #   /home/opencruise/app/tries    good になっていない版を起動した回数
 # good になっていない版を 3 回起動しても good にならなければ(起動できない・すぐ落ちる)、前の good の版
 # (無ければ OS の版)へ戻し、その版を bad に書く。アプリはそれを見て「前の版に戻しました」と出す。
+# OS を更新して、OS に入っている版のほうが新しくなったとき(ビルド番号で比べる)は、OS の版を起動する
+# (更新で入れた版は消さずに残す。あとで更新で入れた版のほうが新しくなれば、またそちらを起動する)。
 # exec で起動するので、systemd から見たプロセスはアプリそのもの(Type=notify がそのまま使える)。
 APP=/home/opencruise/app
 BUILTIN=/usr/bin/opencruise
 
+# ビルド番号(YYYYMMDDhhmmss。数字だけ)ならそのまま、違えば空を返す
+build_no() { case "$1" in *[!0-9]*|"") echo "" ;; *) echo "$1" ;; esac; }
+
 cur=$(readlink "$APP/current" 2>/dev/null)
 if [ -n "$cur" ] && [ -x "$APP/$cur/usr/bin/opencruise" ]; then
+    cur_build=$(build_no "$(cat "$APP/$cur/usr/share/opencruise/build-id" 2>/dev/null)")
+    os_build=$(build_no "$(cat /usr/share/opencruise/build-id 2>/dev/null)")
+    if [ -n "$cur_build" ] && [ -n "$os_build" ] && [ ${#os_build} -eq ${#cur_build} ] && [ "$os_build" -ge "$cur_build" ]; then
+        echo "opencruise-launch: the OS has a newer or same build ($os_build >= $cur_build), starting the builtin app" >&2
+        exec "$BUILTIN" "$@"
+    fi
+
     good=$(cat "$APP/good" 2>/dev/null)
     if [ "$cur" != "$good" ]; then
         n=$(cat "$APP/tries" 2>/dev/null)

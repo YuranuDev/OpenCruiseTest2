@@ -21,6 +21,7 @@
 #include <QMetaObject>
 #include <QRegularExpression>
 #include <QStandardPaths>
+#include <QStorageInfo>
 #include <QThread>
 #include <QUrl>
 
@@ -51,6 +52,19 @@ bool writeText(const QString &path, const QString &text) {
 bool validBuild(const QString &b) {
     static const QRegularExpression re(QStringLiteral("^[0-9]{8,20}$"));
     return re.match(b).hasMatch();
+}
+// a が b より新しいビルド番号か(b が分からなければ新しいとみなす)
+bool newerBuild(const QString &a, const QString &b) {
+    if (!validBuild(a)) return false;
+    if (!validBuild(b)) return true;
+    if (a.size() != b.size()) return a.size() > b.size();
+    return a > b;
+}
+// OS の更新ファイルの名前からビルド番号を取り出す(opencruise-os-20261216120000.raucb → 20261216120000)
+QString osBundleBuild(const QString &fileName) {
+    static const QRegularExpression re(QStringLiteral("^opencruise-os-([0-9]{8,20})\\.raucb$"));
+    const QRegularExpressionMatch m = re.match(fileName);
+    return m.hasMatch() ? m.captured(1) : QString();
 }
 // ビルド番号を人が読める形に(20261124120000 → 2026-11-24 12:00)
 QString prettyBuild(const QString &b) {
@@ -85,6 +99,18 @@ UpdateManager::UpdateManager(QObject *parent) : QObject(parent) {
     const QString bad = rolledBackFrom();
     if (!bad.isEmpty()) log::warn("UPDATE", QStringLiteral("%1 was rolled back by opencruise-launch").arg(bad));
 
+    // OS の A/B 更新: GRUB が面を選んで起動した(rauc.slot=A / B)OS で、rauc があるときだけ
+    osBuild_ = readTrimmed(QStringLiteral("/usr/share/opencruise/os-build-id"));
+    if (!validBuild(osBuild_)) osBuild_.clear();
+    {
+        static const QRegularExpression slotRe(QStringLiteral("(?:^|\\s)rauc\\.slot=([A-Za-z0-9_]+)"));
+        const QRegularExpressionMatch m = slotRe.match(readTrimmed(QStringLiteral("/proc/cmdline")));
+        if (m.hasMatch()) osSlot_ = m.captured(1);
+    }
+    osSupported_ = !osSlot_.isEmpty() && !QStandardPaths::findExecutable(QStringLiteral("rauc")).isEmpty();
+    log::info("UPDATE", osSupported_ ? QStringLiteral("OS build %1, slot %2 (A/B updates available)").arg(osBuild_, osSlot_)
+                                     : QStringLiteral("OS build %1 (no A/B updates)").arg(osBuild_.isEmpty() ? QStringLiteral("unknown") : osBuild_));
+
     // USB: つなぐ場所のフォルダが増えた・減ったら(マウントが終わるのを少し待って)探し直す
     usbRescan_.setSingleShot(true);
     usbRescan_.setInterval(1500);
@@ -101,6 +127,12 @@ UpdateManager::UpdateManager(QObject *parent) : QObject(parent) {
     goodTimer_.setInterval(30000);
     connect(&goodTimer_, &QTimer::timeout, this, &UpdateManager::markGood);
     if (runningUpdate_) goodTimer_.start();
+
+    // OS: アプリ(どの版でも)が 30 秒動いたら、この面に「起動できた」印を付ける(付かないまま 3 回起動すると GRUB が前の面へ戻す)
+    osGoodTimer_.setSingleShot(true);
+    osGoodTimer_.setInterval(30000);
+    connect(&osGoodTimer_, &QTimer::timeout, this, &UpdateManager::markOsGood);
+    if (osSupported_) osGoodTimer_.start();
 }
 
 UpdateManager::~UpdateManager() {
@@ -176,12 +208,9 @@ void UpdateManager::fail(const QString &message) {
     setState(QStringLiteral("error"), message);
 }
 
-bool UpdateManager::newer(const QString &build) const {
-    if (!validBuild(build)) return false;
-    if (!validBuild(currentBuild_)) return true;
-    if (build.size() != currentBuild_.size()) return build.size() > currentBuild_.size();
-    return build > currentBuild_;
-}
+bool UpdateManager::newer(const QString &build) const { return newerBuild(build, currentBuild_); }
+
+bool UpdateManager::newerOs(const QString &build) const { return newerBuild(build, osBuild_); }
 
 // ---------------------------------------------------------------- USB
 QVariantMap UpdateManager::readManifest(const QString &ocapp) const {
@@ -203,6 +232,7 @@ QVariantMap UpdateManager::readManifest(const QString &ocapp) const {
 void UpdateManager::scanUsb() {
     if (QFileInfo::exists(usbDir_) && !usbWatcher_.directories().contains(usbDir_)) usbWatcher_.addPath(usbDir_);
     QVariantList list;
+    QVariantList osList;
     bool present = false;
     const QDir root(usbDir_);
     for (const QString &dev : root.entryList(QDir::Dirs | QDir::NoDotAndDotDot)) {
@@ -222,15 +252,34 @@ void UpdateManager::scanUsb() {
                     { QStringLiteral("size"), f.size() }, { QStringLiteral("newer"), newer(build) },
                     { QStringLiteral("current"), build == currentBuild_ } });
             }
+            // OS の更新ファイル(ビルド番号は名前から。変更内容のメモは隣の .json)
+            for (const QFileInfo &f : d.entryInfoList({ QStringLiteral("opencruise-os-*.raucb") }, QDir::Files)) {
+                const QString build = osBundleBuild(f.fileName());
+                if (!validBuild(build)) continue;
+                QString notes;
+                QFile side(f.absolutePath() + QLatin1Char('/') + f.completeBaseName() + QStringLiteral(".json"));
+                if (side.size() < 65536 && side.open(QIODevice::ReadOnly))
+                    notes = QJsonDocument::fromJson(side.readAll()).object().value(QStringLiteral("notes")).toString();
+                osList.append(QVariantMap{
+                    { QStringLiteral("path"), f.absoluteFilePath() }, { QStringLiteral("file"), f.fileName() },
+                    { QStringLiteral("device"), dev }, { QStringLiteral("build"), build },
+                    { QStringLiteral("buildText"), prettyBuild(build) }, { QStringLiteral("notes"), notes },
+                    { QStringLiteral("size"), f.size() }, { QStringLiteral("newer"), newerOs(build) },
+                    { QStringLiteral("current"), build == osBuild_ } });
+            }
         }
     }
-    std::sort(list.begin(), list.end(), [](const QVariant &a, const QVariant &b) {
+    const auto byBuild = [](const QVariant &a, const QVariant &b) {
         return a.toMap().value(QStringLiteral("build")).toString() > b.toMap().value(QStringLiteral("build")).toString();
-    });
-    if (list != usbUpdates_ || present != usbPresent_) {
+    };
+    std::sort(list.begin(), list.end(), byBuild);
+    std::sort(osList.begin(), osList.end(), byBuild);
+    if (list != usbUpdates_ || osList != osUsbUpdates_ || present != usbPresent_) {
         usbUpdates_ = list;
+        osUsbUpdates_ = osList;
         usbPresent_ = present;
-        if (!list.isEmpty()) log::info("UPDATE", QStringLiteral("found %1 update file(s) on USB").arg(list.size()));
+        if (!list.isEmpty() || !osList.isEmpty())
+            log::info("UPDATE", QStringLiteral("found %1 app / %2 OS update file(s) on USB").arg(list.size()).arg(osList.size()));
         emit usbUpdatesChanged();
     }
 }
@@ -249,39 +298,75 @@ void UpdateManager::checkNetwork() {
         r->deleteLater();
         reply_ = nullptr;
         netUpdate_.clear();
+        netOsUpdate_.clear();
         if (r->error() != QNetworkReply::NoError) {
             netStatus_ = QStringLiteral("更新元に届きません(%1)").arg(r->errorString());
             log::info("UPDATE", QStringLiteral("check %1 failed: %2").arg(serverUrl_, r->errorString()));
             emit netUpdateChanged();
             return;
         }
-        const QJsonObject app = QJsonDocument::fromJson(r->readAll()).object().value(QStringLiteral("app")).toObject();
-        const QString build = app.value(QStringLiteral("build")).toString();
-        const QString file = app.value(QStringLiteral("file")).toString();
-        if (!validBuild(build) || file.isEmpty() || file.contains(QLatin1Char('/'))) {
-            netStatus_ = QStringLiteral("更新元に更新ファイルがありません");
-            emit netUpdateChanged();
-            return;
+        const QJsonObject index = QJsonDocument::fromJson(r->readAll()).object();
+        const auto entryOf = [](const QJsonObject &o) {
+            const QString build = o.value(QStringLiteral("build")).toString();
+            const QString file = o.value(QStringLiteral("file")).toString();
+            return validBuild(build) && !file.isEmpty() && !file.contains(QLatin1Char('/')) ? o.toVariantMap() : QVariantMap();
+        };
+        netUpdate_ = entryOf(index.value(QStringLiteral("app")).toObject());
+        // OS の更新は、A/B に対応した OS のときだけ出す
+        if (osSupported_) netOsUpdate_ = entryOf(index.value(QStringLiteral("os")).toObject());
+        QStringList found;
+        if (!netUpdate_.isEmpty()) {
+            const QString build = netUpdate_.value(QStringLiteral("build")).toString();
+            netUpdate_.insert(QStringLiteral("buildText"), prettyBuild(build));
+            netUpdate_.insert(QStringLiteral("newer"), newer(build));
+            netUpdate_.insert(QStringLiteral("current"), build == currentBuild_);
+            if (newer(build)) found << QStringLiteral("アプリ");
         }
-        netUpdate_ = app.toVariantMap();
-        netUpdate_.insert(QStringLiteral("buildText"), prettyBuild(build));
-        netUpdate_.insert(QStringLiteral("newer"), newer(build));
-        netUpdate_.insert(QStringLiteral("current"), build == currentBuild_);
-        netStatus_ = newer(build) ? QStringLiteral("新しい版があります") : QStringLiteral("最新です");
-        log::info("UPDATE", QStringLiteral("server has build %1 (%2)").arg(build, netStatus_));
+        if (!netOsUpdate_.isEmpty()) {
+            const QString build = netOsUpdate_.value(QStringLiteral("build")).toString();
+            netOsUpdate_.insert(QStringLiteral("buildText"), prettyBuild(build));
+            netOsUpdate_.insert(QStringLiteral("newer"), newerOs(build));
+            netOsUpdate_.insert(QStringLiteral("current"), build == osBuild_);
+            if (newerOs(build)) found << QStringLiteral("OS");
+        }
+        if (netUpdate_.isEmpty() && netOsUpdate_.isEmpty()) netStatus_ = QStringLiteral("更新元に更新ファイルがありません");
+        else if (found.isEmpty()) netStatus_ = QStringLiteral("最新です");
+        else netStatus_ = QStringLiteral("新しい版があります(%1)").arg(found.join(QStringLiteral("・")));
+        log::info("UPDATE", QStringLiteral("server has app %1 / OS %2 (%3)")
+                                .arg(netUpdate_.value(QStringLiteral("build")).toString(),
+                                     netOsUpdate_.value(QStringLiteral("build")).toString(), netStatus_));
         emit netUpdateChanged();
     });
 }
 
-void UpdateManager::installNetwork() {
+void UpdateManager::installNetwork() { startDownload(netUpdate_, false); }
+
+void UpdateManager::installOsNetwork() {
+    if (!osSupported_) return;
+    startDownload(netOsUpdate_, true);
+}
+
+void UpdateManager::startDownload(const QVariantMap &entry, bool os) {
     if (state_ == QStringLiteral("downloading") || state_ == QStringLiteral("installing") || reply_) return;
-    const QString file = netUpdate_.value(QStringLiteral("file")).toString();
+    const QString file = entry.value(QStringLiteral("file")).toString();
     if (file.isEmpty()) return;
     cancelled_ = false;
     ++serial_;
+    job_ = os ? QStringLiteral("os") : QStringLiteral("app");
+    downloadOs_ = os;
     QDir().mkpath(appPath(QStringLiteral("download")));
     downloadPath_ = appPath(QStringLiteral("download/") + file);
-    expectSha_ = netUpdate_.value(QStringLiteral("sha256")).toString().toLatin1().toLower();
+    expectSha_ = entry.value(QStringLiteral("sha256")).toString().toLatin1().toLower();
+    // OS の更新ファイルは大きい(数百 MB)ので、置き場所に入るかを先に確かめる(前のダウンロードの残りは消してから)
+    QDir(appPath(QStringLiteral("download"))).removeRecursively();
+    QDir().mkpath(appPath(QStringLiteral("download")));
+    const qint64 size = entry.value(QStringLiteral("size")).toLongLong();
+    const qint64 avail = QStorageInfo(appPath(QStringLiteral("download"))).bytesAvailable();
+    if (size > 0 && avail >= 0 && avail < size + 64LL * 1024 * 1024) {
+        fail(QStringLiteral("空きが足りません(要るのは %1 MB、空きは %2 MB)")
+                 .arg((size + 64LL * 1024 * 1024) / 1048576).arg(avail / 1048576));
+        return;
+    }
     delete download_;
     download_ = new QFile(downloadPath_ + QStringLiteral(".part"), this);
     if (!download_->open(QIODevice::WriteOnly | QIODevice::Truncate)) {
@@ -290,7 +375,7 @@ void UpdateManager::installNetwork() {
     }
     setProgress(0);
     stage_ = 1;
-    setState(QStringLiteral("downloading"), QStringLiteral("ダウンロードしています"));
+    setState(QStringLiteral("downloading"), os ? QStringLiteral("OS をダウンロードしています") : QStringLiteral("ダウンロードしています"));
     QNetworkRequest req(QUrl(serverUrl_ + QLatin1Char('/') + QString::fromUtf8(QUrl::toPercentEncoding(file))));
     req.setTransferTimeout(30000);
     reply_ = net_.get(req);
@@ -331,7 +416,8 @@ void UpdateManager::finishDownload() {
         // installFile は idle のときだけ始まる。ここで setState(idle) を通知すると、画面の「作業中」の表示が一瞬消えて
         // 作り直されるので、通知せずに状態だけ戻す(すぐ installFile が installing を通知する)
         state_ = QStringLiteral("idle");
-        installFile(downloadPath_);
+        if (downloadOs_) installOsFile(downloadPath_);
+        else installFile(downloadPath_);
     });
 }
 
@@ -418,6 +504,7 @@ void UpdateManager::installFile(const QString &path) {
     if (!QFileInfo(path).isReadable()) { fail(QStringLiteral("更新ファイルが読めません: %1").arg(path)); return; }
     cancelled_ = false;
     ++serial_;
+    job_ = QStringLiteral("app");
     log::info("UPDATE", QStringLiteral("installing %1").arg(path));
     const QString tmp = appPath(QStringLiteral("tmp"));
     QDir(tmp).removeRecursively();
@@ -546,7 +633,90 @@ void UpdateManager::markGood() {
     cleanupVersions();
 }
 
+// ---------------------------------------------------------------- OS(RAUC)
+void UpdateManager::installOsFile(const QString &path) {
+    if (!osSupported_) { fail(QStringLiteral("この OS は OS の更新(A/B)に対応していません。一度 OS を書き込み直してください")); return; }
+    if (state_ == QStringLiteral("downloading") || state_ == QStringLiteral("installing") || rauc_) return;
+    if (!QFileInfo(path).isReadable()) { fail(QStringLiteral("OS の更新ファイルが読めません: %1").arg(path)); return; }
+    cancelled_ = false;
+    ++serial_;
+    job_ = QStringLiteral("os");
+    const QString build = osBundleBuild(QFileInfo(path).fileName());
+    log::info("UPDATE", QStringLiteral("installing OS bundle %1 (running slot %2)").arg(path, osSlot_));
+    // RAUC が署名と中身を確かめてから、動いていない方の面へ書く。途中ではやめられない(RAUC にやめる操作が無い)
+    finalizing_ = true;
+    setProgress(-1);
+    stage_ = 3;
+    setState(QStringLiteral("installing"), QStringLiteral("OS を確かめて書き込んでいます(数分かかります)"));
+    rauc_ = new QProcess(this);
+    rauc_->setProcessChannelMode(QProcess::MergedChannels);
+    auto lastLine = std::make_shared<QString>();
+    connect(rauc_, &QProcess::readyRead, this, [this, lastLine]() {
+        static const QRegularExpression pct(QStringLiteral("^\\s*(\\d{1,3})%\\s*(.*)$"));
+        while (rauc_ && rauc_->canReadLine()) {
+            const QString line = QString::fromUtf8(rauc_->readLine()).trimmed();
+            if (line.isEmpty()) continue;
+            const QRegularExpressionMatch m = pct.match(line);
+            if (m.hasMatch()) setProgress(std::clamp(m.captured(1).toInt(), 0, 100) / 100.0);
+            *lastLine = line;
+            log::info("UPDATE", QStringLiteral("rauc: %1").arg(line));
+        }
+    });
+    connect(rauc_, &QProcess::finished, this, [this, build, lastLine](int code, QProcess::ExitStatus st) {
+        const QString rest = QString::fromUtf8(rauc_->readAll()).trimmed();
+        if (!rest.isEmpty()) { *lastLine = rest.section(QLatin1Char('\n'), -1); log::info("UPDATE", QStringLiteral("rauc: %1").arg(rest)); }
+        rauc_->deleteLater();
+        rauc_ = nullptr;
+        finalizing_ = false;
+        QDir(appPath(QStringLiteral("download"))).removeRecursively();   // ネットから取ったもの(USB のものは消さない)
+        if (st != QProcess::NormalExit || code != 0) {
+            fail(QStringLiteral("OS を書き込めませんでした(%1)").arg(lastLine->isEmpty() ? QStringLiteral("rauc install が失敗") : *lastLine));
+            return;
+        }
+        rebootRequired_ = true;
+        pendingBuild_ = build;
+        setProgress(-1);
+        log::info("UPDATE", QStringLiteral("OS bundle %1 installed; reboot to apply").arg(build));
+        setState(QStringLiteral("ready"), QStringLiteral("OS%1 を入れました。本体を再起動すると、新しい OS で起動します")
+                                              .arg(build.isEmpty() ? QString() : QStringLiteral("(%1)").arg(prettyBuild(build))));
+    });
+    connect(rauc_, &QProcess::errorOccurred, this, [this](QProcess::ProcessError e) {
+        if (e != QProcess::FailedToStart || !rauc_) return;
+        rauc_->deleteLater();
+        rauc_ = nullptr;
+        finalizing_ = false;
+        fail(QStringLiteral("rauc を起動できません"));
+    });
+    rauc_->start(QStringLiteral("rauc"), { QStringLiteral("install"), path });
+}
+
+void UpdateManager::markOsGood() {
+    if (!osSupported_) return;
+    auto *p = new QProcess(this);
+    p->setProcessChannelMode(QProcess::MergedChannels);
+    connect(p, &QProcess::finished, this, [p](int code, QProcess::ExitStatus st) {
+        const QString out = QString::fromUtf8(p->readAll()).trimmed();
+        if (st == QProcess::NormalExit && code == 0) log::info("UPDATE", QStringLiteral("OS slot marked as good"));
+        else log::warn("UPDATE", QStringLiteral("rauc status mark-good failed: %1").arg(out));
+        p->deleteLater();
+    });
+    connect(p, &QProcess::errorOccurred, this, [p](QProcess::ProcessError e) {
+        if (e != QProcess::FailedToStart) return;
+        log::warn("UPDATE", QStringLiteral("cannot start rauc to mark the OS slot as good"));
+        p->deleteLater();
+    });
+    p->start(QStringLiteral("rauc"), { QStringLiteral("status"), QStringLiteral("mark-good") });
+}
+
+void UpdateManager::rebootSystem() {
+    log::info("UPDATE", QStringLiteral("rebooting to apply OS build %1").arg(pendingBuild_));
+    ::sync();
+    // 電源オフ・再起動は polkit(50-opencruise.rules)で opencruise ユーザーに許可してある
+    QProcess::startDetached(QStringLiteral("systemctl"), { QStringLiteral("reboot") });
+}
+
 void UpdateManager::restartApp() {
+
     log::info("UPDATE", QStringLiteral("restarting the app to apply build %1").arg(pendingBuild_));
     // systemd(opencruise.service の Restart=on-failure)が起動し直す。opencruise-launch が current の版を選ぶ
     QTimer::singleShot(300, qApp, []() { QCoreApplication::exit(75); });

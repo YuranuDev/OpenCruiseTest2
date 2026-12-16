@@ -61,3 +61,50 @@ QT_APPLIANCE_NET = " \
 "
 
 IMAGE_INSTALL += "${QT_APPLIANCE_QT} ${QT_APPLIANCE_GST} ${QT_APPLIANCE_BASE} ${QT_APPLIANCE_NET}"
+
+# ---- OS の版(ビルド番号) ----
+# イメージを作るたびに /usr/share/opencruise/os-build-id(YYYYMMDDhhmmss)を書く。アプリ(設定 > システム > アップデート)は
+# これを「今の OS」として出し、OS の更新ファイルと比べる。OS の更新ファイル(opencruise-os-bundle)も同じ番号を版にする
+# (イメージと一緒にできあがりの場所へ <イメージ名>.os-build-id として置く)
+ROOTFS_POSTPROCESS_COMMAND += "opencruise_os_build_id"
+opencruise_os_build_id() {
+    install -d ${IMAGE_ROOTFS}${datadir}/opencruise
+    date -u +%Y%m%d%H%M%S > ${IMAGE_ROOTFS}${datadir}/opencruise/os-build-id
+}
+IMAGE_POSTPROCESS_COMMAND += "opencruise_deploy_os_build_id"
+opencruise_deploy_os_build_id() {
+    install -m 0644 ${IMAGE_ROOTFS}${datadir}/opencruise/os-build-id ${IMGDEPLOYDIR}/${IMAGE_LINK_NAME}.os-build-id
+}
+
+# ---- OS の A/B 更新(RAUC。x86 実機で scripts/build-os.sh が OPENCRUISE_AB = "1" にする) ----
+# x86 実機のディスク(wks)は A/B の形なので、このベースのイメージだけで作るとき(qt-appliance-image)も同じものを入れる。
+# OS の更新ファイル(opencruise-os-bundle)は opencruise-image から作る
+# ディスクは files/wic/opencruise-x86.wks.in(EFI + 面 A + 面 B + /home)。面の切り替えは GRUB(files/wic/opencruise-grub.cfg.in)。
+#  opencruise-ab : /home と /boot/efi のマウント、アプリのユーザーが RAUC を使える D-Bus の許可
+#  rauc          : 更新ファイル(.raucb)を確かめて、動いていない方の面へ書く(設定は dynamic-layers/rauc の rauc-conf)
+#  grub-editenv  : RAUC が GRUB の起動の記録(grubenv)を書き換えるのに使う
+#  kernel-image  : カーネルを各面の /boot/bzImage に入れる(GRUB がそこから読む。OS の更新でカーネルも変わる)
+# 「起動できた」印は、RAUC の rauc-mark-good(起動したらすぐ付ける)ではなく、アプリが 30 秒動いたときに付ける
+# (UpdateManager。新しい OS でアプリが動かなければ、3 回目の起動のあと前の面へ戻る)
+OPENCRUISE_AB ?= "0"
+IMAGE_INSTALL += "${@'opencruise-ab rauc rauc-service grub-editenv kernel-image' if d.getVar('OPENCRUISE_AB') == '1' else ''}"
+BAD_RECOMMENDATIONS += "rauc-mark-good"
+# 面は 2 GB。それより大きい OS は面に入らないので、ここでビルドを止める(単位は KB)
+IMAGE_ROOTFS_MAXSIZE = "${@'2097152' if d.getVar('OPENCRUISE_AB') == '1' else ''}"
+
+# GRUB の設定(files/wic/opencruise-grub.cfg.in の @CMDLINE@ をカーネルのコマンドラインに置き換えたもの)。
+# wks の bootloader --configfile がこのファイルを読む(wic を作る直前に作る)
+OPENCRUISE_GRUB_CFG = "${WORKDIR}/opencruise-grub.cfg"
+python opencruise_grub_cfg() {
+    src = bb.utils.which(d.getVar('BBPATH'), 'files/wic/opencruise-grub.cfg.in')
+    if not src:
+        bb.fatal('files/wic/opencruise-grub.cfg.in が見つかりません')
+    with open(src) as f:
+        cfg = f.read()
+    cfg = cfg.replace('@CMDLINE@', d.getVar('OPENCRUISE_CMDLINE') or '')
+    with open(d.getVar('OPENCRUISE_GRUB_CFG'), 'w') as f:
+        f.write(cfg)
+}
+do_image_wic[prefuncs] += "opencruise_grub_cfg"
+do_image_wic[vardeps] += "OPENCRUISE_CMDLINE"
+do_image_wic[file-checksums] += "${@bb.utils.which(d.getVar('BBPATH'), 'files/wic/opencruise-grub.cfg.in')}:True"

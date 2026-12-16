@@ -1,0 +1,61 @@
+# OpenCruise の GRUB 設定(OS の A/B 更新。opencruise-image.bb が @CMDLINE@ を埋めて作り、wic が EFI に置く)。
+# どちらの面(A = rootfsA / B = rootfsB)で起動するかを、EFI の grubenv(RAUC が grub-editenv で書く)から決める:
+#   ORDER  試す順("A B" か "B A")。RAUC が新しい OS を書いた面を先頭にする
+#   X_OK   その面が使えるか(1 / 0)。書き込みに失敗した面・壊れた面は RAUC が 0 にする
+#   X_TRY  まだ「起動できた」印が付いていない起動の回数(0〜3)。起動するたびに 1 増やし、
+#          アプリが 30 秒動いたら RAUC(rauc status mark-good)が 0 に戻す
+# TRY が 3 になった面は飛ばす = 新しい OS で 3 回続けて起動できなければ、前の面(前の OS)で起動する。
+# grubenv が無いとき(書き込んだ直後)は、下の初期値(面 A)で起動する。
+# GRUB の文法には足し算が無いので、回数は文字の 0 / 1 / 2 / 3 で数える。
+
+set default=0
+set timeout=0
+set ORDER="A B"
+set A_OK=1
+set B_OK=0
+set A_TRY=0
+set B_TRY=0
+load_env
+
+# この GRUB を読み込んだディスク(EFI のパーティション $root = "hd0,gpt1" の "hd0")。面はその 2 番目と 3 番目
+regexp --set=1:bootdisk '^([^,]+),' "$root"
+if [ -z "$bootdisk" ]; then set bootdisk=hd0; fi
+
+# 起動する面を選ぶ(ORDER の順に、使えて 3 回失敗していない面)
+set slot=""
+for s in $ORDER; do
+    if [ -z "$slot" ]; then
+        if [ "$s" = "A" ]; then set ok="$A_OK"; set try="$A_TRY"; fi
+        if [ "$s" = "B" ]; then set ok="$B_OK"; set try="$B_TRY"; fi
+        if [ "$ok" = "1" ]; then
+            if [ "$try" = "0" -o "$try" = "1" -o "$try" = "2" ]; then set slot="$s"; fi
+        fi
+    fi
+done
+# どれも選べないとき(両方失敗)は、使える面を回数に関係なく、それも無ければ面 A
+if [ -z "$slot" ]; then
+    for s in $ORDER; do
+        if [ -z "$slot" ]; then
+            if [ "$s" = "A" -a "$A_OK" = "1" ]; then set slot=A; fi
+            if [ "$s" = "B" -a "$B_OK" = "1" ]; then set slot=B; fi
+        fi
+    done
+fi
+if [ -z "$slot" ]; then set slot=A; fi
+
+# 起動の回数を 1 増やして記録する(grubenv が無いときは記録できないが、そのまま起動する)
+if [ "$slot" = "A" ]; then
+    if [ "$A_TRY" = "0" ]; then set A_TRY=1; elif [ "$A_TRY" = "1" ]; then set A_TRY=2; else set A_TRY=3; fi
+    set part=gpt2
+else
+    if [ "$B_TRY" = "0" ]; then set B_TRY=1; elif [ "$B_TRY" = "1" ]; then set B_TRY=2; else set B_TRY=3; fi
+    set part=gpt3
+fi
+save_env A_TRY B_TRY
+
+export slot
+export part
+export bootdisk
+menuentry "OpenCruise (slot $slot)" {
+    linux ($bootdisk,$part)/boot/bzImage root=PARTLABEL=rootfs$slot rauc.slot=$slot rootwait @CMDLINE@
+}

@@ -1,0 +1,14 @@
+# EFI のパーティション(パーティション名 boot)を /boot/efi につなぐ。RAUC が GRUB の起動の記録
+# (/boot/efi/EFI/BOOT/grubenv)を書き換えるのに使う
+[Unit]
+Description=OpenCruise EFI partition (/boot/efi)
+Before=local-fs.target
+
+[Mount]
+What=/dev/disk/by-partlabel/boot
+Where=/boot/efi
+Type=vfat
+Options=defaults,noatime,umask=0077
+
+[Install]
+WantedBy=local-fs.target

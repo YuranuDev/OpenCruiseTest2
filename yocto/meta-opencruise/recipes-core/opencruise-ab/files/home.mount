@@ -1,0 +1,14 @@
+# /home(書き込み領域。パーティション名 data)をつなぐ。OS の面 A / B のどちらで起動しても同じようにつなぐため、
+# wic が書く fstab(最初の面にしか入らない)ではなく、ここでつなぐ
+[Unit]
+Description=OpenCruise data partition (/home)
+Before=local-fs.target
+
+[Mount]
+What=/dev/disk/by-partlabel/data
+Where=/home
+Type=ext4
+Options=defaults,noatime
+
+[Install]
+WantedBy=local-fs.target

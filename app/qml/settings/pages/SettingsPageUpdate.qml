@@ -1,7 +1,9 @@
-// 設定「システム > アップデート」: アプリの更新(updater = UpdateManager)。
-//   今の版 / USB メモリにある更新ファイル / ネット(開発 PC の scripts/update-server.sh)の更新 / 進み具合と再起動 / 前の版に戻す
+// 設定「システム > アップデート」: アプリと OS の更新(updater = UpdateManager)。
+//   今の版 / USB メモリにある更新ファイル / ネット(開発 PC の scripts/update-server.sh)の更新 / 進み具合と再起動 / 前の版に戻す /
+//   OS の更新(A/B。動いていない方の面へ書き、本体の再起動で切り替わる)
 // 走行中(車速 5 km/h 以上)は更新を始めない(再起動で画面が消えるため)。
-// 更新ファイルは scripts/build-os.sh --app-update で作る(USB メモリの直下か opencruise-update/ に置く)。
+// 更新ファイルは scripts/build-os.sh --app-update(アプリ .ocapp)/ --os-update(OS .raucb)で作る
+// (USB メモリの直下か opencruise-update/ に置く)。
 import QtQuick
 import OpenCruise
 
@@ -16,8 +18,12 @@ SettingsPage {
     property int elapsed: 0
     property bool sawDownload: updater.stage === 1
     readonly property string elapsedText: Math.floor(elapsed / 60) + ":" + (elapsed % 60 < 10 ? "0" : "") + (elapsed % 60)
-    readonly property var stepNames: sawDownload ? ["ダウンロード", "確認", "展開", "切り替え"] : ["確認", "展開", "切り替え"]
-    readonly property int stepIndex: sawDownload ? updater.stage - 1 : updater.stage - 2   // 今の段階(0 始まり)
+    // OS の更新は ダウンロード(1)→ 確認(2。sha256)→ 確認・書き込み(3。RAUC)。USB からは 3 だけ
+    readonly property bool osJob: updater.job === "os"
+    readonly property var stepNames: osJob ? (sawDownload ? ["ダウンロード", "確認", "確認・書き込み"] : ["確認・書き込み"])
+                                           : (sawDownload ? ["ダウンロード", "確認", "展開", "切り替え"] : ["確認", "展開", "切り替え"])
+    readonly property int stepIndex: osJob ? (sawDownload ? updater.stage - 1 : 0)
+                                           : (sawDownload ? updater.stage - 1 : updater.stage - 2)   // 今の段階(0 始まり)
     onBusyChanged: { elapsed = 0; if (!busy) sawDownload = false }
     Connections {
         target: updater
@@ -36,8 +42,10 @@ SettingsPage {
         id: ur
         property var entry: ({})
         property string source: ""
+        property string what: "版"   // OS の更新は " OS"(「新しい OS:」)
         signal install()
-        label: (entry.newer ? "新しい版: " : entry.current ? "今の版と同じ: " : "古い版: ") + (entry.buildText || page.buildText(entry.build))
+        label: (entry.newer ? "新しい" + what + ": " : entry.current ? "今の" + what + "と同じ: " : "古い" + what + ": ")
+               + (entry.buildText || page.buildText(entry.build))
         description: [source, entry.version ? "v" + entry.version : "", entry.size ? page.sizeText(entry.size) : "", entry.notes || ""]
                      .filter(x => x !== "").join(" ・ ")
         ActionButton {
@@ -116,6 +124,11 @@ SettingsPage {
             label: "OS に入っている版"
             value: page.buildText(updater.builtinBuild)
         }
+        SettingsInfoRow {
+            label: "今の OS"
+            value: (updater.osBuild !== "" ? page.buildText(updater.osBuild) : "不明")
+                   + (updater.osSupported ? "(面 " + updater.osSlot + ")" : "")
+        }
         SettingsRow {
             visible: updater.rolledBackFrom !== ""
             label: "起動できなかった版を戻しました"
@@ -185,10 +198,15 @@ SettingsPage {
                     spacing: 12 * Theme.uiScale
                     ActionButton {
                         visible: updater.state === "ready"
-                        text: "今すぐ再起動"
+                        // OS の更新は本体ごと、アプリの更新はアプリだけを再起動する
+                        text: updater.rebootRequired ? "本体を今すぐ再起動" : "今すぐ再起動"
                         selected: true
                         opacity: (page.moving || page.copying) ? 0.4 : 1
-                        onClicked: if (!page.moving && !page.copying) updater.restartApp()
+                        onClicked: {
+                            if (page.moving || page.copying) return
+                            if (updater.rebootRequired) updater.rebootSystem()
+                            else updater.restartApp()
+                        }
                     }
                 }
             }
@@ -246,7 +264,46 @@ SettingsPage {
         }
     }
 
+    // ---- OS の更新(A/B) ----
+    SettingsSection {
+        title: "OS の更新"
+        icon: "system_security_update"
+
+        SettingsNote {
+            visible: !updater.osSupported
+            text: "この OS は OS の更新(A/B)に対応していません。scripts/build-os.sh で作り直したイメージを一度書き込むと、ここから OS を更新できるようになります"
+        }
+        SettingsNote {
+            visible: updater.osSupported && updater.osUsbUpdates.length === 0
+            text: updater.usbPresent ? "USB メモリに OS の更新ファイル(opencruise-os-*.raucb)が見つかりません。直下か opencruise-update フォルダに置いてください"
+                                     : "OS の更新ファイル(opencruise-os-*.raucb)を入れた USB メモリを挿すと、ここに出ます"
+        }
+        Repeater {
+            model: updater.osSupported ? updater.osUsbUpdates : []
+            UpdateRow {
+                required property var modelData
+                entry: modelData
+                what: " OS"
+                source: "USB(" + modelData.file + ")"
+                onInstall: updater.installOsFile(modelData.path)
+            }
+        }
+        UpdateRow {
+            visible: updater.osSupported && updater.netOsUpdate.build !== undefined
+            entry: updater.netOsUpdate
+            what: " OS"
+            source: "ネット"
+            onInstall: updater.installOsNetwork()
+        }
+        SettingsNote {
+            visible: updater.osSupported
+            text: "OS は今動いていない方の面に書くので、書いている間もそのまま使えます。書き終えたら本体を再起動すると新しい OS で起動します。"
+                  + "新しい OS で 3 回続けて起動できなかったときは、自動で前の OS に戻ります。ネットの更新は上の「ネットから」の「確認」で探します"
+        }
+    }
+
     // ---- 前の版に戻す ----
+
     SettingsSection {
         title: "前の版に戻す"
         icon: "history"

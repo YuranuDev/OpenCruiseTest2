@@ -13,6 +13,11 @@
 #   scripts/build-os.sh --release-pack  できたイメージ・ライセンス一覧・ソース・チェックサムを <作業フォルダ>/release/ にまとめる(公開用でビルドしたあとに使う)
 #   scripts/build-os.sh --app-update アプリだけをビルドして、更新ファイル(<作業フォルダ>/updates/opencruise-app-<番号>.ocapp)を作る。
 #                                    車へは USB メモリにコピーするか、scripts/update-server.sh で配る(設定 > システム > アップデート)
+#   scripts/build-os.sh --os-update  OS 全体の更新ファイル(<作業フォルダ>/updates/opencruise-os-<番号>.raucb)を作る(x86 実機のみ)。
+#                                    配り方は --app-update と同じ。車は動いていない方の面(A / B)へ書き、再起動で切り替える
+#                                    (新しい OS で 3 回続けて起動できなければ、前の面に戻る)。
+#                                    OS の A/B 更新に対応したディスクの形は、この版のスクリプトで作ったイメージから。
+#                                    それより前に書き込んだ車は、一度 --flash で書き込み直す必要がある
 #
 # オプション:
 #   --workdir <フォルダ>  作業フォルダ(既定: ~/opencruise-yocto。150GB 前後の空きが要る。リポジトリの外に作る)
@@ -30,7 +35,9 @@
 #                         速度や安定は保証しない(WSL の /mnt/c など v9fs 上は遅く、ビルドが止まることがある)
 #
 # 作業フォルダの中身:
-#   sources/            openembedded-core・bitbake・meta-openembedded・meta-qt6・meta-intel
+#   sources/            openembedded-core・bitbake・meta-openembedded・meta-qt6・meta-intel・meta-rauc(OS の A/B 更新)
+#   rauc-keys/          OS の更新ファイルに署名する鍵と証明書(初回に自動で作る。消すと、それまでに書き込んだ車へは
+#                       OS の更新を入れられなくなる(書き込み直しが要る)。ほかの PC でビルドするときはこのフォルダごと写す)
 #   build/conf/         bblayers.conf(このスクリプトが作る)/ auto.conf(答えから作る。毎回作り直す)/
 #                       local.conf(Yocto のひな形のまま。自分で足したい設定はここへ。auto.conf より後に読まれて優先される)
 #   build/tmp/deploy/images/<機種>/   できあがったイメージ
@@ -55,6 +62,7 @@ URL_BITBAKE="${OC_URL_BITBAKE:-https://git.openembedded.org/bitbake}"
 URL_METAOE="${OC_URL_METAOE:-https://git.openembedded.org/meta-openembedded}"
 URL_QT6="${OC_URL_QT6:-https://code.qt.io/yocto/meta-qt6.git}"
 URL_INTEL="${OC_URL_INTEL:-https://git.yoctoproject.org/meta-intel}"
+URL_RAUC="${OC_URL_RAUC:-https://github.com/rauc/meta-rauc}"
 
 # ============================================================================ 引数
 WORKDIR="${OPENCRUISE_OS_WORKDIR:-$HOME/opencruise-yocto}"
@@ -68,6 +76,7 @@ while [ $# -gt 0 ]; do
         --shell) MODE=shell; shift ;;
         --status) MODE=status; shift ;;
         --app-update) MODE=appupdate; shift ;;
+        --os-update) MODE=osupdate; shift ;;
         --release) PUBLISH_FLAG=1; shift ;;
         --release-pack) MODE=releasepack; shift ;;
         --config-only) CONFIG_ONLY=1; shift ;;
@@ -87,6 +96,7 @@ case "$WORKDIR" in /*) ;; *) WORKDIR="$PWD/$WORKDIR" ;; esac
 WORKDIR="${WORKDIR%/}"
 SOURCES="$WORKDIR/sources"; BUILD="$WORKDIR/build"; LOGS="$WORKDIR/logs"
 CONF="$WORKDIR/opencruise-os.conf"; LOCK="$WORKDIR/layers.lock"
+RAUC_KEYS="$WORKDIR/rauc-keys"
 CORE="$SOURCES/openembedded-core"
 
 # ============================================================================ 表示・ログ
@@ -412,6 +422,7 @@ do_fetch() {
     get_layer meta-qt6 "$URL_QT6" "$qb" "$SOURCES/meta-qt6" || return 1
     if [ "$MACHINE" = intel-corei7-64 ]; then
         get_layer meta-intel "$URL_INTEL" "$RELEASE" "$SOURCES/meta-intel" || return 1
+        get_layer meta-rauc "$URL_RAUC" "$RELEASE" "$SOURCES/meta-rauc" || return 1
     fi
     { echo "# scripts/build-os.sh が使ったレイヤーの版(名前 ブランチ コミット)。--update で最新にすると書き換わる"
       printf '%s' "$LOCK_NEW"; } > "$LOCK"
@@ -436,7 +447,7 @@ write_bblayers() {
         echo 'BBLAYERS ?= " \'
         for d in "$CORE/meta" "$SOURCES/meta-openembedded/meta-oe" "$SOURCES/meta-openembedded/meta-python" \
                  "$SOURCES/meta-openembedded/meta-networking" "$SOURCES/meta-openembedded/meta-multimedia" \
-                 "$SOURCES/meta-qt6" $([ "$MACHINE" = intel-corei7-64 ] && echo "$SOURCES/meta-intel") "$LAYER"; do
+                 "$SOURCES/meta-qt6" $([ "$MACHINE" = intel-corei7-64 ] && echo "$SOURCES/meta-intel $SOURCES/meta-rauc") "$LAYER"; do
             echo "  $d \\"
         done
         echo '  "'
@@ -509,7 +520,15 @@ write_auto() {
             echo '# x86 実機: UEFI(GRUB)のディスクイメージ(meta-opencruise/files/wic/opencruise-x86.wks.in)。GPU と Intel の Wi-Fi のファームウェアも入れる'
             echo 'EFI_PROVIDER = "grub-efi"'
             echo 'WKS_FILE = "opencruise-x86.wks.in"'
-            echo 'IMAGE_FSTYPES = "wic wic.bmap"'
+            echo 'IMAGE_FSTYPES = "wic wic.bmap ext4"'
+            echo '# OS の A/B 更新(RAUC)。ディスクは EFI + 面 A + 面 B + /home。ext4 は OS の更新ファイル(opencruise-os-bundle)に入れる面の中身'
+            echo 'OPENCRUISE_AB = "1"'
+            echo 'DISTRO_FEATURES:append = " rauc"'
+            echo "RAUC_KEY_FILE = \"$RAUC_KEYS/signing.key.pem\""
+            echo "RAUC_CERT_FILE = \"$RAUC_KEYS/signing.cert.pem\""
+            echo '# 車が署名を確かめる証明書(rauc-conf が opencruise-ca.cert.pem を探す場所に、作業フォルダの rauc-keys/ を足す)'
+            echo "FILESEXTRAPATHS:prepend:pn-rauc-conf = \"$RAUC_KEYS:\""
+
             echo 'IMAGE_INSTALL:append = " linux-firmware-i915 linux-firmware-iwlwifi-7265d linux-firmware-iwlwifi-8000c linux-firmware-iwlwifi-8265"'
             echo '# カメラ画面の録画を GPU(VA-API の vah264enc)で H.264 にする: Intel のメディアドライバー(meta-intel)'
             echo 'IMAGE_INSTALL:append = " intel-media-driver"'
@@ -552,14 +571,54 @@ do_config() {
         fi
     fi
     in_env true || { ng "build フォルダを作れませんでした(oe-init-build-env)"; return 1; }
+    if [ "$MACHINE" = intel-corei7-64 ]; then ensure_rauc_keys || return 1; fi
     write_bblayers; write_auto
     ok "設定を書きました: $BUILD/conf/(bblayers.conf・auto.conf。local.conf はひな形のまま)"
     if in_env bitbake-layers show-layers > "$LOGS/layers.log" 2>&1; then ok "レイヤーの構成を確認しました"
     else ng "レイヤーの構成でエラーです: $LOGS/layers.log"; grep -E 'ERROR|error' "$LOGS/layers.log" | head -n 8 | sed 's/^/      /'; return 1; fi
 }
 
+# OS の更新ファイル(RAUC のバンドル)に署名する鍵と証明書を、作業フォルダの rauc-keys/ に 1 回だけ作る。
+#   opencruise-ca.cert.pem  車に入れる証明書(これで署名を確かめる。rauc-conf が OS に入れる)
+#   ca.key.pem              上の証明書の鍵(署名用の証明書を作り直すときだけ使う)
+#   signing.cert.pem / signing.key.pem  バンドルに署名する証明書と鍵(opencruise-ca が発行)
+# 署名は「壊れていない・この PC で作った」ことを確かめるためのもので、鍵の管理の手間を無くすため自動で作る。
+# 有効期限は 100 年(車は署名した時刻で期限を見る: system.conf の use-bundle-signing-time)。
+ensure_rauc_keys() {
+    if [ -f "$RAUC_KEYS/opencruise-ca.cert.pem" ] && [ -f "$RAUC_KEYS/signing.cert.pem" ] && [ -f "$RAUC_KEYS/signing.key.pem" ]; then
+        ok "OS の更新ファイルの署名の鍵: $RAUC_KEYS"
+        return 0
+    fi
+    command -v openssl >/dev/null 2>&1 || { ng "openssl がありません(sudo apt install openssl)。OS の更新ファイルの署名の鍵を作れません"; return 1; }
+    if [ -e "$RAUC_KEYS" ] && [ -n "$(ls -A "$RAUC_KEYS" 2>/dev/null)" ]; then
+        ng "$RAUC_KEYS に鍵の一部しかありません。ほかの PC から写すときはフォルダごと写してください(作り直すなら、中身を消してからもう一度)"
+        return 1
+    fi
+    info "OS の更新ファイルに署名する鍵を作ります(初回だけ): $RAUC_KEYS"
+    mkdir -p "$RAUC_KEYS" && chmod 700 "$RAUC_KEYS" || { ng "$RAUC_KEYS を作れません"; return 1; }
+    local ext; ext="$(mktemp)"
+    printf 'basicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature\nsubjectKeyIdentifier=hash\nauthorityKeyIdentifier=keyid\n' > "$ext"
+    if ( cd "$RAUC_KEYS" && umask 077 \
+         && openssl req -x509 -newkey rsa:4096 -nodes -sha256 -days 36500 -keyout ca.key.pem -out opencruise-ca.cert.pem \
+                -subj "/O=OpenCruise/CN=OpenCruise OS update CA" \
+                -addext "basicConstraints=critical,CA:TRUE" -addext "keyUsage=critical,keyCertSign,cRLSign" -addext "subjectKeyIdentifier=hash" \
+         && openssl req -newkey rsa:4096 -nodes -sha256 -keyout signing.key.pem -out signing.csr.pem \
+                -subj "/O=OpenCruise/CN=OpenCruise OS update signing" \
+         && openssl x509 -req -sha256 -days 36500 -in signing.csr.pem -CA opencruise-ca.cert.pem -CAkey ca.key.pem \
+                -CAcreateserial -extfile "$ext" -out signing.cert.pem \
+         && rm -f signing.csr.pem opencruise-ca.cert.srl && chmod 644 opencruise-ca.cert.pem signing.cert.pem ) >> "${SESSION_LOG:-/dev/null}" 2>&1; then
+        rm -f "$ext"
+        ok "鍵を作りました: $RAUC_KEYS(消さないでください。消すと、今までの車に OS の更新を入れられなくなります)"
+    else
+        rm -f "$ext"
+        ng "鍵を作れませんでした(openssl)。ログ: ${SESSION_LOG:-なし}"
+        return 1
+    fi
+}
+
 # ============================================================================ ビルド
-image_file() { ls -t "$BUILD/tmp/deploy/images/$MACHINE/$TARGET-$MACHINE"*.wic 2>/dev/null | head -n 1; }
+image_file() {
+ ls -t "$BUILD/tmp/deploy/images/$MACHINE/$TARGET-$MACHINE"*.wic 2>/dev/null | head -n 1; }
 
 # 失敗したときに、エラーの行と、失敗した作業のログ(写し)を出す
 report_failure() {
@@ -698,6 +757,51 @@ do_app_update() {
     ok "更新ファイル: $WORKDIR/updates/(USB メモリの直下か opencruise-update/ にコピー、または scripts/update-server.sh $WORKDIR/updates)"
 }
 
+# ============================================================================ OS の更新ファイル
+# bitbake opencruise-os-bundle で、OS 全体(opencruise-image のルート)を RAUC のバンドルにする(イメージもビルドされる)。
+# <作業フォルダ>/updates/opencruise-os-<ビルド番号>.raucb と、変更内容のメモ(.json)を置き、index.json を作り直す
+do_os_update() {
+    step "OS の更新ファイル"
+    [ -f "$BUILD/conf/auto.conf" ] || { ng "設定がありません。先にウィザードを実行してください"; return 1; }
+    [ "$MACHINE" = intel-corei7-64 ] || { ng "OS の更新ファイルは x86 実機(intel-corei7-64)のときだけ作れます(今: $MACHINE)"; return 1; }
+    [ "$TARGET" = opencruise-image ] || { ng "OS の更新ファイルは opencruise-image のときだけ作れます(今: $TARGET)"; return 1; }
+    grep -q '^OPENCRUISE_AB = "1"' "$BUILD/conf/auto.conf" || { ng "設定が古い版です。先に --build で設定を作り直してください"; return 1; }
+    apparmor_ready || { ng "ユーザー名前空間が使えないままです(AppArmor)"; return 1; }
+    local log rc dep idf build bundle out img notes
+    app_source_banner
+    log="$LOGS/os-update-$(date +%Y%m%d-%H%M%S).log"
+    info "bitbake opencruise-os-bundle(OS のイメージも作ります。初回は数時間)。ログ: $log"
+    in_env bitbake opencruise-os-bundle 2>&1 | tee "$log"; rc="${PIPESTATUS[0]}"
+    [ "$rc" -eq 0 ] || { ng "OS の更新ファイルを作れませんでした"; report_failure "$log"; return 1; }
+    dep="$BUILD/tmp/deploy/images/$MACHINE"
+    idf="$(ls -t "$dep/$TARGET-$MACHINE"*.os-build-id 2>/dev/null | head -n 1)"
+    build="$(cat "$idf" 2>/dev/null)"
+    [[ "$build" =~ ^[0-9]{14}$ ]] || { ng "OS のビルド番号が分かりません($dep/$TARGET-$MACHINE*.os-build-id)"; return 1; }
+    bundle="$(readlink -f "$dep/opencruise-os-bundle-$MACHINE.raucb" 2>/dev/null)"
+    [ -f "$bundle" ] || { ng "できた OS の更新ファイルが見つかりません($dep/opencruise-os-bundle-$MACHINE.raucb)"; return 1; }
+    img="$(in_env bitbake-getvar -r opencruise --value -q D 2>/dev/null | tail -n 1)"
+    [ -n "$img" ] && app_source_built "$img"
+    notes=""
+    if [ -f "$img/usr/share/opencruise/source-info" ]; then
+        notes="$(sed -n 's/^subject=//p' "$img/usr/share/opencruise/source-info" | head -n 1)"
+        notes="アプリ $(sed -n 's/^commit=//p' "$img/usr/share/opencruise/source-info" | cut -c1-7) ${notes}"
+    fi
+    out="$WORKDIR/updates"
+    mkdir -p "$out"
+    cp -f "$bundle" "$out/opencruise-os-$build.raucb" || { ng "$out にコピーできませんでした"; return 1; }
+    python3 - "$out/opencruise-os-$build.json" "$build" "$notes" <<'PY'
+import json, sys, datetime
+path, build, notes = sys.argv[1:]
+json.dump({"format": 1, "build": build, "notes": notes,
+           "created": datetime.datetime.now().astimezone().isoformat(timespec="seconds")},
+          open(path, "w"), ensure_ascii=False, indent=2)
+PY
+    ok "OS の更新ファイル: $out/opencruise-os-$build.raucb($(du -h "$out/opencruise-os-$build.raucb" | cut -f1)、ビルド $build)"
+    bash "$HERE/update-server.sh" --index-only "$out" || { ng "index.json を作れませんでした"; return 1; }
+    info "車へは: USB メモリの直下か opencruise-update/ にコピー、または scripts/update-server.sh $out(設定 > システム > アップデート > OS)"
+    info "注意: この版より前のスクリプトで書き込んだ車は、ディスクの形(A/B)が違うので、一度 --flash で書き込み直してください"
+}
+
 # ============================================================================ 公開用ファイルのまとめ
 # 公開用(--release)でビルドしたあとに、配るものを <作業フォルダ>/release/<機種>-<日付>/ に集める。
 do_release_pack() {
@@ -781,6 +885,8 @@ case "$MODE" in
     check)  do_check; rc=$?; print_summary; exit "$rc" ;;
     status) do_status ;;
     appupdate) do_app_update; rc=$?; print_summary; exit "$rc" ;;
+    osupdate) do_os_update; rc=$?; print_summary; exit "$rc" ;;
+
     releasepack) do_release_pack; rc=$?; print_summary; exit "$rc" ;;
     shell)  do_shell ;;
     flash)  do_flash; rc=$?; print_summary; exit "$rc" ;;

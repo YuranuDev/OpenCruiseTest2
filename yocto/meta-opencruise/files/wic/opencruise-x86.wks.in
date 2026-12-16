@@ -1,10 +1,18 @@
-# OpenCruise の x86 UEFI ディスク: EFI(GRUB) + ルート + /home(アプリの設定・ログ・背景画像・アプリの更新などの書き込み領域)
-# 起動は GRUB(待ち時間 0 でメニューは出さない)。次の段階で OS の A/B 更新(RAUC)を入れるときに、GRUB の切り替えを使う。
+# OpenCruise の x86 UEFI ディスク(OS の A/B 更新つき):
+#   1 boot     EFI(GRUB と、起動する面の記録 grubenv)。動いている OS では /boot/efi
+#   2 rootfsA  OS の面 A(2 GB。最初はここに OS が入る)
+#   3 rootfsB  OS の面 B(2 GB。最初は空。OS の更新で、動いていない方の面に新しい OS を書く)
+#   4 data     /home(アプリの設定・ログ・背景画像・アプリの更新・録画などの書き込み領域)
+# 起動は GRUB(待ち時間 0 でメニューは出さない)。どちらの面で起動するかは GRUB が grubenv を見て決める
+# (OPENCRUISE_GRUB_CFG。opencruise-image.bb が files/wic/opencruise-grub.cfg.in から作る)。
+# カーネルは各面の /boot/bzImage を使う(OS を更新するとカーネルも一緒に変わる)ので、EFI には置かない。
+# /home と /boot/efi は、どちらの面でも同じようにつながるよう、OS の中のマウント設定(opencruise-ab)でつなぐ
+# (wic が書く fstab は最初の面にしか入らないので使わない)。面はパーティションの名前(rootfsA など)で探す。
 # 車載は電源が急に切れるので、ルートを読み取り専用にして、書き込みを /home だけに絞れるようにしている。
 # wrynose からキックスタートファイルは レイヤーの files/wic/ に置く(以前の wic/ は探されない)。
-# ${OPENCRUISE_CMDLINE} は conf/distro/opencruise.conf と conf/auto.conf で決める(読み取り専用のときは "ro" が付く)。
-part /boot --source bootimg-efi --sourceparams="loader=grub-efi" --ondisk sda --label boot --active --align 1024 --use-uuid
-part / --source rootfs --ondisk sda --fstype=ext4 --label root --align 1024 --use-uuid
-part /home --ondisk sda --fstype=ext4 --label data --size 2048 --align 1024 --use-uuid
+part --source bootimg-efi --sourceparams="loader=grub-efi,install-kernel-into-boot-dir=false" --ondisk sda --label boot --part-name boot --active --align 1024 --size 64
+part / --source rootfs --ondisk sda --fstype=ext4 --label rootfsA --part-name rootfsA --align 1024 --fixed-size 2048 --no-fstab-update
+part --ondisk sda --fstype=ext4 --label rootfsB --part-name rootfsB --align 1024 --fixed-size 2048
+part --ondisk sda --fstype=ext4 --label data --part-name data --align 1024 --size 2048
 
-bootloader --ptable gpt --timeout=0 --append="rootwait ${OPENCRUISE_CMDLINE}"
+bootloader --ptable gpt --timeout=0 --configfile="${OPENCRUISE_GRUB_CFG}"

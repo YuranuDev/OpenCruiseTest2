@@ -10,6 +10,7 @@ scripts/build-os.sh --flash       # できたイメージを USB メモリ / SSD
 scripts/build-os.sh --shell       # bitbake を自分で触るシェル
 scripts/build-os.sh --status      # 答え・レイヤーの版・前回のビルド結果
 scripts/build-os.sh --app-update  # アプリだけビルドして更新ファイル(.ocapp)を作る(下の「アプリの更新」)
+scripts/build-os.sh --os-update   # OS 全体の更新ファイル(.raucb)を作る(下の「OS の更新」。x86 実機のみ)
 ```
 
 作業フォルダは既定で `~/opencruise-yocto`(150GB 前後の空き。`--workdir` で変更)。普通のユーザーで実行します(必要なところだけ sudo)。
@@ -17,7 +18,7 @@ scripts/build-os.sh --app-update  # アプリだけビルドして更新ファ�
 ## 構成
 
 - poky は wrynose から無いので、openembedded-core(wrynose)+ bitbake(oe-core の `BB_MIN_VERSION` から決めるブランチ。今は 2.18)を別に取る
-- meta-openembedded(meta-oe・meta-python・meta-networking)、meta-qt6(wrynose 対応の最新 6.x。今は 6.12)、meta-intel(x86 実機のみ)
+- meta-openembedded(meta-oe・meta-python・meta-networking)、meta-qt6(wrynose 対応の最新 6.x。今は 6.12)、meta-intel と meta-rauc(x86 実機のみ)
 - 使った版は `<作業フォルダ>/layers.lock` に記録し、次回も同じ版を使う。最新にするのは `--update`
 - `build/conf/auto.conf` にウィザードの答えを書く(毎回作り直す)。`local.conf` は Yocto のひな形のままで、自分の設定はここに足す(auto.conf より優先)
 - Ubuntu 23.10 以降は AppArmor が BitBake のユーザー名前空間を止めるので、ウィザードが `/etc/apparmor.d/opencruise-bitbake` を足す
@@ -27,11 +28,14 @@ scripts/build-os.sh --app-update  # アプリだけビルドして更新ファ�
 | 場所 | 内容 |
 |---|---|
 | `conf/distro/opencruise-os.conf` | OS の方針(systemd、X11/Wayland なし、ALSA のみ)。名前はアプリのレシピ `opencruise` と別にする(同名だと OVERRIDES と衝突してエラー) |
-| `recipes-core/images/qt-appliance-image.bb` | Qt6 専用機の共通ベース(eglfs・ALSA・USB・UVC カメラ・NetworkManager(Wi-Fi)・avahi(mDNS)) |
+| `recipes-core/images/qt-appliance-image.bb` | Qt6 専用機の共通ベース(eglfs・ALSA・USB・UVC カメラ・NetworkManager(Wi-Fi)・avahi(mDNS))と、OS の版(`os-build-id`)・A/B 更新の部品(x86 実機) |
 | `recipes-core/images/opencruise-image.bb` | 上のベース + OpenCruise アプリ |
 | `recipes-opencruise/opencruise/` | アプリのレシピ(qt6-cmake)、自動起動(`opencruise-launch` が版を選ぶ)、USB メモリの読み取り専用マウント、udev・polkit の権限、専用ユーザー |
 | (アプリのレシピが入れるもの) `/usr/share/opencruise/coreboot/` | リポジトリの `coreboot/`(起動ロゴ `bootlogo.bmp`)をそのまま置いたもの。coreboot の起動ロゴを変えるときの元データ |
-| `files/wic/opencruise-x86.wks.in` | x86 UEFI ディスク(GRUB + ルート + /home 2GB)。wrynose は `files/wic/` しか探さない |
+| `files/wic/opencruise-x86.wks.in` | x86 UEFI ディスク(EFI(GRUB)+ OS の面 A / B(各 2GB)+ /home 2GB)。wrynose は `files/wic/` しか探さない |
+| `files/wic/opencruise-grub.cfg.in` | GRUB の設定。grubenv(RAUC が書く)を見て、起動する面を選ぶ。3 回続けて「起動できた」印が付かない面は飛ばす |
+| `recipes-core/opencruise-ab/` | どちらの面でも /home と /boot/efi をつなぐマウント、アプリのユーザーが RAUC を使える D-Bus の許可 |
+| `dynamic-layers/rauc/` | meta-rauc があるときだけ読む: RAUC の設定(`system.conf`)と、OS の更新ファイルのレシピ(`opencruise-os-bundle`) |
 
 ## アプリの更新(USB メモリ・ネット)
 
@@ -47,8 +51,23 @@ OS を書き込み直さずに、OpenCruise アプリだけを入れ替えられ
    - 新しい版が 3 回続けて起動できなければ、前の版(無ければ OS に入っている版)へ自動で戻る
    - 設定画面の「前の版に戻す」で手でも戻せる
 - `.ocapp` は tar(`manifest.json` + `payload.tar.gz`)。入れる前に sha256 で壊れていないかを確かめる(署名は無い)
-- 更新できるのはアプリ(実行ファイル・フォント・効果音)だけ。OS・ライブラリ・udev や polkit の設定を変えたときは OS を書き込み直す
-  (OS の A/B 更新は次の段階で入れる予定)
+- 更新できるのはアプリ(実行ファイル・フォント・効果音)だけ。OS・ライブラリ・udev や polkit の設定を変えたときは、下の「OS の更新」を使う
+- OS を更新して、OS に入っているアプリのほうが新しくなったときは、`opencruise-launch` が OS のアプリを起動する(ビルド番号で比べる)
+
+## OS の更新(A/B。x86 実機のみ)
+
+OS 全体(カーネル・ライブラリ・設定・アプリ)を、書き込み直さずに入れ替えられます(設定 > システム > アップデート > OS の更新)。
+ディスクには OS の面が 2 つ(A / B)あり、動いていない方の面に新しい OS を書いてから、再起動で切り替えます。RAUC を使います。
+
+1. ビルド PC で `scripts/build-os.sh --os-update` → `<作業フォルダ>/updates/opencruise-os-<ビルド番号>.raucb`(+ 変更内容のメモ `.json`)
+2. 車へ渡す(アプリの更新と同じ。USB メモリの直下か `opencruise-update/`、または `scripts/update-server.sh`)
+3. 「更新する」→ 書き込み(数分。その間もそのまま使える)→「本体を今すぐ再起動」
+   - アプリが 30 秒動いたら、その面に「起動できた」印を付ける(`rauc status mark-good`)
+   - 印が付かないまま 3 回起動すると、GRUB が前の面(前の OS)で起動する
+- 更新ファイルには署名が付く。鍵は `build-os.sh` が `<作業フォルダ>/rauc-keys/` に初回だけ自動で作る(手作業は要らない)。
+  **このフォルダを消すと、それまでに書き込んだ車には OS の更新を入れられなくなる**(書き込み直しが要る)。ほかの PC でビルドするときは、フォルダごと写す
+- ディスクの形が変わったので、この仕組みより前に書き込んだ車は、一度 `--flash` で書き込み直す(/home の中身も消える)
+- 面は 2GB。OS がそれより大きくなると、ビルドが `IMAGE_ROOTFS_MAXSIZE` で止まる
 
 ## 公開用のビルド(イメージを配るとき)
 
@@ -111,6 +130,11 @@ cat /sys/class/dmi/id/product_name /sys/class/dmi/id/board_name   # 機種名(�
 - 確認済み: 実際の wrynose のレイヤーで、取得 → 設定 → `bitbake -p`(全レシピの読み込み)→ `bitbake -n opencruise-image`(依存関係の解決)がエラー・警告なしで通る(intel-corei7-64 / qemux86-64、Android Auto あり・なし、読み取り専用ルート)
 - 確認済み(アプリの更新): 更新ファイルの作成、USB とネット(HTTP)からの取り込み・sha256 の確認・展開・切り替え、
   `opencruise-launch` の版の選択と 3 回失敗したときの戻し(PC 上で、ダミーのアプリで)
-- 未確認: 実際のコンパイル(数時間かかる)と実機での起動、GRUB での起動、Wi-Fi・USB の自動マウントの実機での動作
+- 確認済み(OS の更新): meta-rauc(wrynose)を足した構成で `bitbake -p` と `bitbake -g opencruise-os-bundle`(依存関係の解決)がエラー・警告なしで通る。
+  署名の鍵の自動作成と、その鍵で作ったバンドルの署名の確認(PC の rauc 1.11 で)。GRUB 設定の文法(grub-script-check)。
+  `opencruise-launch` の「OS のアプリのほうが新しければ OS のアプリ」(PC 上で、ダミーのアプリで)
+- 未確認: 実際のコンパイル(数時間かかる)と実機での起動、GRUB での起動と面の切り替え・3 回失敗したときの戻し、
+  rauc install の実機での動作、Wi-Fi・USB の自動マウントの実機での動作
+
 
 失敗したら `<作業フォルダ>/logs/`(`build-*.log` と、失敗した作業のログの写し `failed-*.log`)を見てください。
