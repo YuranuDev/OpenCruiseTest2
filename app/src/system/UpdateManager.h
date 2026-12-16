@@ -12,7 +12,7 @@
  * どの処理もアプリのユーザーの権限だけで行う(/home/opencruise/app はアプリのユーザーのもの)。
  *
  * 探す場所:
- *   USB  /run/opencruise-usb/<デバイス>/(opencruise-usb-mount が読み取り専用でつなぐ)の直下と opencruise-update/
+ *   USB  /run/opencruise-usb/<デバイス>/(opencruise-usb-mount がつなぐ)の直下と opencruise-update/
  *   ネット kServerUrl/index.json(開発 PC の scripts/update-server.sh)。環境変数 OPENCRUISE_UPDATE_URL で変えられる
  * 置き場所は環境変数 OPENCRUISE_APP_DIR / OPENCRUISE_USB_DIR で変えられる(開発 PC での確認用)。
  */

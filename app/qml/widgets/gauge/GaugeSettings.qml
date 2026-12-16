@@ -562,11 +562,13 @@ WidgetSettingsBase {
             label: "出っ張りの色"
             description: "警告中は、決めた色に関係なく針・中心円と一緒に赤くなります"
             stacked: true
-            SettingsColorPalette {
+            WidgetColorSetting {
                 width: Math.min(root.width, 620 * Theme.uiScale)
+                config: root.config
+                key: "tailColor"
+                defaultValue: "same"
                 options: [{ label: "針と同じ", value: "same", swatch: root.needleSwatch }].concat(root.colorOptions)
-                selectedValue: root.config.tailColor || "same"
-                onPicked: (v) => root.edit("tailColor", v)
+                onEdited: (k, v) => root.edit(k, v)
             }
         }
         SettingsRow {
@@ -586,11 +588,13 @@ WidgetSettingsBase {
             visible: root.config.style !== "digital" && !root.needleless
             label: "中心円の色"
             stacked: true
-            SettingsColorPalette {
+            WidgetColorSetting {
                 width: Math.min(root.width, 620 * Theme.uiScale)
+                config: root.config
+                key: "hubColor"
+                defaultValue: "panel"
                 options: root.colorOptions
-                selectedValue: root.config.hubColor || "panel"
-                onPicked: (v) => root.edit("hubColor", v)
+                onEdited: (k, v) => root.edit(k, v)
             }
         }
         SettingsRow {
@@ -600,11 +604,13 @@ WidgetSettingsBase {
             description: root.needleless ? (root.dialStyle === "marker" ? "警告の範囲では赤で表示します(注意の範囲では色を変えません)" : "警告・注意の範囲は警告色・注意色で表示します")
                                           : "警告中は、出っ張り・中心円と一緒に赤くなります(注意中は色を変えません)"
             stacked: true
-            SettingsColorPalette {
+            WidgetColorSetting {
                 width: Math.min(root.width, 620 * Theme.uiScale)
+                config: root.config
+                key: "needleColor"
+                defaultValue: "theme"
                 options: root.colorOptions
-                selectedValue: root.config.needleColor || "theme"
-                onPicked: (v) => root.edit("needleColor", v)
+                onEdited: (k, v) => root.edit(k, v)
             }
         }
         SettingsRow {
@@ -612,11 +618,13 @@ WidgetSettingsBase {
             label: "線の色"
             description: "0 から印までの線。警告・注意の範囲は警告色・注意色で表示します"
             stacked: true
-            SettingsColorPalette {
+            WidgetColorSetting {
                 width: Math.min(root.width, 620 * Theme.uiScale)
+                config: root.config
+                key: "lineColor"
+                defaultValue: "theme"
                 options: root.colorOptions
-                selectedValue: root.config.lineColor || "theme"
-                onPicked: (v) => root.edit("lineColor", v)
+                onEdited: (k, v) => root.edit(k, v)
             }
         }
     }

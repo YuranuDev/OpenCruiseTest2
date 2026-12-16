@@ -69,6 +69,7 @@
 #include "audio/AlsaAudio.h"
 #endif
 #include "vehicle/ReverseCamera.h"
+#include "camera/CameraStudio.h"
 #include "audio/AudioSettings.h"
 #include "display/BrightnessController.h"
 #include "core/BootManager.h"
@@ -349,6 +350,7 @@ static int runApplication(int argc, char *argv[]) {
     opencruise::AppSettings appSettings;
     opencruise::ThemeSettings themeSettings;   // 昼夜別テーマ・アクセント色・背景(模様・画像)
     opencruise::ReverseCamera reverseCamera;   // バックカメラ(バック信号での切り替え・UVC カメラ)
+    opencruise::CameraStudio cameraStudio;     // カメラ画面(カメラ・日時・車の値・文字を配置して録画)
     {
         const QString family = appSettings.fontFamily();
         const qint64 ms = lapMs();
@@ -492,6 +494,8 @@ static int runApplication(int argc, char *argv[]) {
     engine.rootContext()->setContextProperty(QStringLiteral("appSettings"), &appSettings);
     engine.rootContext()->setContextProperty(QStringLiteral("themeSettings"), &themeSettings);
     engine.rootContext()->setContextProperty(QStringLiteral("reverseCamera"), &reverseCamera);
+    engine.rootContext()->setContextProperty(QStringLiteral("cameraStudio"), &cameraStudio);
+
     engine.rootContext()->setContextProperty(QStringLiteral("audioSettings"), audioSettings);
     engine.rootContext()->setContextProperty(QStringLiteral("systemSound"), &systemSound);
     engine.rootContext()->setContextProperty(QStringLiteral("brightnessController"), &brightnessController);

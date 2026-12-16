@@ -333,69 +333,107 @@ Item {
     }
 
     // ================================================================ タンク
+    // 容器・液体・液面の波・警告の印を 1 枚の Canvas に描く。液体は容器の内側(角の丸みも含めて)で切り抜くので、
+    // 四角い液体が丸い角や枠からはみ出さない。波は 1 秒に 20 回だけ動かす(見えている間・揺れの設定がオンのときだけ)
     Item {
         id: tankLook
         visible: av.look === "tank"
         anchors.fill: contentArea
         readonly property real level: gw.hasData ? gw.frac(gw.shown) : 0
         readonly property color liquid: gw.hasData ? gw.zoneColorAt(gw.shown, Theme.accent) : av.dimColor
-        Rectangle {
+        readonly property bool waving: av.look === "tank" && gw.onScreen && av.cfg.tankWave !== false && gw.hasData
+        property real phase: 0
+        Timer {
+            interval: 50
+            repeat: true
+            running: tankLook.waving
+            onTriggered: tankLook.phase = (tankLook.phase + Math.PI * 2 * 0.05 / 2.6) % (Math.PI * 2)
+        }
+        Canvas {
             id: tank
             anchors { left: parent.left; top: parent.top; bottom: parent.bottom }
             width: Math.min(parent.width * 0.42, parent.height * 0.8)
-            radius: Math.round(width * 0.16)
-            color: Theme.mix(Theme.background, Theme.panel, 0.4)
-            border.width: 2
-            border.color: Theme.panelBorder
-            clip: true
-            Item {
-                id: liquidBox
-                anchors { left: parent.left; right: parent.right; bottom: parent.bottom; margins: 3 }
-                height: (tank.height - 6) * tankLook.level
-                Rectangle { anchors.fill: parent; anchors.topMargin: wave.height * 0.5; color: tankLook.liquid; opacity: 0.85 }
-                // 液面の波(1 回だけ描いた波を横に流す)
-                Canvas {
-                    id: wave
-                    width: tank.width * 2
-                    height: Math.max(6, tank.width * 0.12)
-                    y: -height * 0.5
-                    visible: liquidBox.height > 2
-                    property color col: tankLook.liquid
-                    onColChanged: requestPaint()
-                    onWidthChanged: requestPaint()
-                    onPaint: {
-                        const ctx = getContext("2d")
-                        ctx.reset()
-                        const W = width, H = height, L = W / 2
-                        ctx.beginPath()
-                        ctx.moveTo(0, H)
-                        for (let x = 0; x <= W; x += 2) ctx.lineTo(x, H * 0.5 + Math.sin(x / L * Math.PI * 2) * H * 0.35)
-                        ctx.lineTo(W, H)
-                        ctx.closePath()
-                        ctx.fillStyle = Qt.rgba(col.r, col.g, col.b, 0.85)
-                        ctx.fill()
-                    }
-                    NumberAnimation on x {
-                        from: -tank.width; to: 0
-                        duration: 2600
-                        loops: Animation.Infinite
-                        running: av.look === "tank" && gw.onScreen && av.cfg.tankWave !== false && wave.visible
-                    }
-                }
+            renderStrategy: Canvas.Cooperative
+            property real level: tankLook.level
+            property real phase: tankLook.phase
+            property color liquid: tankLook.liquid
+            property string zoneKey: gw.zoneKey + "|" + gw.minV + "|" + gw.maxV
+            property color frame: Theme.panelBorder
+            property color inside: Theme.mix(Theme.background, Theme.panel, 0.4)
+            onLevelChanged: requestPaint()
+            onPhaseChanged: requestPaint()
+            onLiquidChanged: requestPaint()
+            onZoneKeyChanged: requestPaint()
+            onFrameChanged: requestPaint()
+            onInsideChanged: requestPaint()
+            onWidthChanged: requestPaint()
+            onHeightChanged: requestPaint()
+            function rounded(ctx, x, y, w, h, r) {
+                r = Math.max(0, Math.min(r, w / 2, h / 2))
+                ctx.beginPath()
+                ctx.moveTo(x + r, y)
+                ctx.lineTo(x + w - r, y)
+                ctx.arcTo(x + w, y, x + w, y + r, r)
+                ctx.lineTo(x + w, y + h - r)
+                ctx.arcTo(x + w, y + h, x + w - r, y + h, r)
+                ctx.lineTo(x + r, y + h)
+                ctx.arcTo(x, y + h, x, y + h - r, r)
+                ctx.lineTo(x, y + r)
+                ctx.arcTo(x, y, x + r, y, r)
+                ctx.closePath()
             }
-            // 警告・注意の範囲の境目(容器の右の縁に印)
-            Repeater {
-                model: gw.warnZones.concat(gw.cautionZones)
-                Rectangle {
-                    required property var modelData
-                    readonly property real v: gw.warnBelow ? modelData.hi : modelData.lo
-                    visible: v > gw.minV && v < gw.maxV
-                    x: tank.width - width - 2
-                    y: 3 + (tank.height - 6) * (1 - gw.frac(v)) - height / 2
-                    width: tank.width * 0.22
-                    height: 3
-                    color: gw.warnZones.indexOf(modelData) >= 0 ? Theme.error : Theme.warn
+            onPaint: {
+                const ctx = getContext("2d")
+                ctx.reset()
+                const W = width, H = height
+                if (W < 8 || H < 8) return
+                const bw = 2, r = Math.round(W * 0.16)
+                // 容器の中
+                rounded(ctx, bw / 2, bw / 2, W - bw, H - bw, r)
+                ctx.fillStyle = inside
+                ctx.fill()
+                // 液体(容器の内側で切り抜く)
+                const ix = bw, iy = bw, iw = W - 2 * bw, ih = H - 2 * bw
+                if (level > 0.001) {
+                    ctx.save()
+                    rounded(ctx, ix, iy, iw, ih, r - bw)
+                    ctx.clip()
+                    // 波の高さ: 容器の高さの 3%(最大 6px)。満タン・空に近いときは小さくする(枠に当たって見えるのを防ぐ)
+                    const edge = Math.min(level, 1 - level) * ih
+                    const A = (av.cfg.tankWave !== false) ? Math.min(ih * 0.03, 6, Math.max(0, edge * 0.5)) : 0
+                    const y0 = iy + ih * (1 - level)
+                    const wl = Math.max(40, iw * 0.9)   // 波長
+                    const surface = (ph, amp) => {
+                        ctx.beginPath()
+                        ctx.moveTo(ix, iy + ih)
+                        for (let x = 0; x <= iw; x += 2)
+                            ctx.lineTo(ix + x, y0 + amp * Math.sin(x / wl * Math.PI * 2 + ph))
+                        ctx.lineTo(ix + iw, iy + ih)
+                        ctx.closePath()
+                    }
+                    // 奥の波(薄く、ずらす)→ 手前の液体
+                    surface(phase + Math.PI * 0.8, A * 0.8)
+                    ctx.fillStyle = Qt.rgba(liquid.r, liquid.g, liquid.b, 0.4)
+                    ctx.fill()
+                    surface(phase, A)
+                    ctx.fillStyle = Qt.rgba(liquid.r, liquid.g, liquid.b, 0.85)
+                    ctx.fill()
+                    ctx.restore()
                 }
+                // 警告・注意の範囲の境目(容器の右の内側に印)
+                const marks = gw.warnZones.map(z => ({ z: z, warn: true })).concat(gw.cautionZones.map(z => ({ z: z, warn: false })))
+                for (const m of marks) {
+                    const v = gw.warnBelow ? m.z.hi : m.z.lo
+                    if (!(v > gw.minV && v < gw.maxV)) continue
+                    const y = iy + ih * (1 - gw.frac(v))
+                    ctx.fillStyle = m.warn ? Theme.error : Theme.warn
+                    ctx.fillRect(ix + iw * 0.76, y - 1.5, iw * 0.24, 3)
+                }
+                // 枠(液体の上に描く)
+                rounded(ctx, bw / 2, bw / 2, W - bw, H - bw, r)
+                ctx.lineWidth = bw
+                ctx.strokeStyle = frame
+                ctx.stroke()
             }
         }
         ValueBox {

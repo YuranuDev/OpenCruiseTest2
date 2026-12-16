@@ -19,3 +19,13 @@ polkit.addRule(function (action, subject) {
     if (subject.user !== "opencruise") return polkit.Result.NOT_HANDLED;
     return action.id.indexOf("org.freedesktop.NetworkManager.") === 0 ? polkit.Result.YES : polkit.Result.NOT_HANDLED;
 });
+
+// OpenCruise: アプリのユーザーに、USB メモリの取り外し(opencruise-usb-mount@<機器>.service を止める。カメラ画面の「取り外す」)を許可する
+polkit.addRule(function (action, subject) {
+    if (subject.user !== "opencruise") return polkit.Result.NOT_HANDLED;
+    if (action.id !== "org.freedesktop.systemd1.manage-units") return polkit.Result.NOT_HANDLED;
+    var unit = action.lookup("unit") || "";
+    var verb = action.lookup("verb") || "";
+    if (unit.indexOf("opencruise-usb-mount@") === 0 && verb === "stop") return polkit.Result.YES;
+    return polkit.Result.NOT_HANDLED;
+});

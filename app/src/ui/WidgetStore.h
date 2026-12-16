@@ -32,6 +32,8 @@ class WidgetStore : public QObject {
     Q_PROPERTY(int aaRows READ aaRows WRITE setAaRows NOTIFY aaFrameChanged)
     /** 警告・注意のルールの JSON(AlertRules.qml)。未保存なら空文字(QML 側がメーターの設定から作る) */
     Q_PROPERTY(QString alertRulesJson READ alertRulesJson WRITE setAlertRulesJson NOTIFY alertRulesJsonChanged)
+    /** ウィジェットの色設定で使う「マイパレット」(JSON 配列 ["#rrggbb", ...])。未保存なら空文字 */
+    Q_PROPERTY(QString paletteJson READ paletteJson WRITE setPaletteJson NOTIFY paletteJsonChanged)
 
 public:
     explicit WidgetStore(QObject *parent = nullptr);
@@ -50,12 +52,15 @@ public:
     void setAaRows(int rows);
     QString alertRulesJson() const { return alertRulesJson_; }
     void setAlertRulesJson(const QString &json);
+    QString paletteJson() const { return paletteJson_; }
+    void setPaletteJson(const QString &json);
 
 signals:
     void layoutJsonChanged();
     void aaLayoutJsonChanged();
     void aaFrameChanged();
     void alertRulesJsonChanged();
+    void paletteJsonChanged();
 
 private:
     QString layoutJson_;
@@ -64,6 +69,8 @@ private:
     int aaCols_ = 9;
     int aaRows_ = 6;
     QString alertRulesJson_;
+    QString paletteJson_;
 };
+
 
 } // namespace opencruise

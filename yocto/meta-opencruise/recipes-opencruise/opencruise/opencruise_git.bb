@@ -33,7 +33,9 @@ S = "${OC_UNPACK}/opencruise-src"
 # meta-qt6 6.11 / 6.12(wrynose 対応の版)には cmake_qt6 は無く、アプリも qt6-cmake を使う
 inherit qt6-cmake pkgconfig systemd useradd
 
-DEPENDS = "qtbase qtdeclarative qtdeclarative-native qtmultimedia qtshadertools openh264 alsa-lib libdrm"
+# gstreamer1.0 / -plugins-base: カメラ画面の録画(appsrc で合成した映像を H.264 / MP4 にする。src/camera/StudioRecorder)
+DEPENDS = "qtbase qtdeclarative qtdeclarative-native qtmultimedia qtshadertools openh264 alsa-lib libdrm gstreamer1.0 gstreamer1.0-plugins-base"
+
 
 # Android Auto(aasdk)。外すと UI だけのビルドになり、接続は「利用不可」と出る。
 # aasdk の protobuf 生成には、ホスト側の protoc(protobuf-native)が要る。Yocto の protobuf は新しく Abseil が要る。

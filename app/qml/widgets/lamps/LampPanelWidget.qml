@@ -120,14 +120,15 @@ WidgetBase {
                 readonly property bool lit: has && (level > 0 || root.okStyle === "green")
                 readonly property color col: level === 2 ? Theme.error : level === 1 ? Theme.warn : Theme.ok
                 readonly property color fg: lit ? col : Theme.mix(Theme.panel, Theme.textSecondary, has ? 0.55 : 0.3)
-                readonly property string title: isDtc ? "故障コード" : isMil ? "チェックランプ" : isBelt ? "シートベルト" : spec.title
-                readonly property string icon: isDtc ? "mdi:car-wrench" : isMil ? "mdi:engine-outline" : isBelt ? "mdi:seatbelt" : spec.icon
+                readonly property string title: isDtc ? "故障コード" : isMil ? "チェックランプ" : isBelt ? "シートベルト" : (spec ? spec.title : "")
+                readonly property string icon: isDtc ? "mdi:car-wrench" : isMil ? "mdi:engine-outline" : isBelt ? "mdi:seatbelt" : (spec ? spec.icon : "")
                 readonly property string valueText: {
                     if (!has) return "--"
                     if (isDtc) return ecu.currentDtcCount > 0 ? ecu.currentDtcCount + " 件" : (ecu.pastDtcCount > 0 ? "過去 " + ecu.pastDtcCount : "なし")
                     if (isMil) return ecu.milOn ? "点灯" : "消灯"
                     if (isBelt) return can.seatbeltFastened ? "装着" : "未装着"
                     ecu.revision
+                    if (!spec || !def) return "--"
                     const u = def.unit || spec.units[0]
                     const v = WidgetRegistry.metricValue(modelData) * u.scale + (u.offset || 0)
                     return v.toFixed(u.dec) + " " + u.label
@@ -193,17 +194,22 @@ WidgetBase {
                     anchors.fill: parent
                     readonly property real textH: (root.showNames ? 1 : 0) + (root.showValues ? 1 : 0)
                     readonly property real px: Math.max(9, Math.min(lamp.height * 0.15, lamp.width * 0.14))
-                    // 光のにじみ(注意・警告のときだけ)
-                    Rectangle {
-                        visible: lamp.has && lamp.level > 0
-                        anchors.centerIn: dashIcon
-                        width: dashIcon.size * 1.2
-                        height: width
-                        radius: width / 2
-                        color: lamp.col
-                        opacity: 0.2
+                    // 光のにじみ: 記号と同じ形を、少しずつ大きく・薄く重ねる(本物の警告灯のように、記号の形のまま周りへにじむ)。
+                    // 以前は記号の後ろに丸い板を置いていたため、記号の形と合わず、名前の文字にもかかっていた。
+                    // 注意・警告は強め、正常(緑で光る)は弱め。消えているもの・データなしは出さない
+                    Repeater {
+                        model: lamp.lit ? [{ k: 1.30, a: 0.07 }, { k: 1.18, a: 0.12 }, { k: 1.08, a: 0.22 }] : []
+                        MaterialIcon {
+                            required property var modelData
+                            anchors.centerIn: dashIcon
+                            name: lamp.icon
+                            size: Math.round(dashIcon.size * modelData.k)
+                            color: lamp.col
+                            opacity: modelData.a * (lamp.level > 0 ? 1 : 0.5)
+                        }
                     }
                     MaterialIcon {
+
                         id: dashIcon
                         anchors.horizontalCenter: parent.horizontalCenter
                         y: (parent.height - parent.textH * parent.px * 1.25 - size) / 2

@@ -1,5 +1,5 @@
 // 設定「表示と操作 > USB メモリから取り込み」: USB メモリの画像(背景・飾り)と効果音(操作音・起動音・警告音・注意音)を取り込む。
-//   imageImporter(ui/ImageImporter)が USB メモリを探してコピーする。USB メモリは読み取り専用でつなぐので、元のファイルは消えない。
+//   imageImporter(ui/ImageImporter)が USB メモリを探してコピーする。取り込みはコピーなので、元のファイルは消えない。
 //   USB メモリの中のフォルダ名で、取り込み先を自動で振り分けることもできる(backgrounds / decorations / click / start / alert / caution)。
 import QtQuick
 import OpenCruise
@@ -184,7 +184,7 @@ SettingsPage {
         title: "取り込みについて"
         icon: "info"
         SettingsNote {
-            text: "USB メモリは読み取り専用でつなぐので、元のファイルは消えず、本体へコピーされます。"
+            text: "取り込みはコピーなので、USB メモリの元のファイルは消えず、本体へコピーされます。"
                   + "画像は PNG / JPEG / WebP / GIF(1 枚 32 MB・縦横 8192 px まで)、効果音は WAV / MP3 が対象です。"
                   + "同じ名前で中身が違うファイルは、名前に _2 などを付けて残します。同じ中身のファイルは飛ばします。"
                   + "本体の空きが少ないときは、アプリの更新ができなくならないよう、取り込みません"

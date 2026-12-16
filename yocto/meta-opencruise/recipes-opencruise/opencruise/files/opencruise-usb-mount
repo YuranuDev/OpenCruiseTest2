@@ -1,8 +1,10 @@
 #!/bin/sh
-# USB メモリを読み取り専用でつなぐ / 外す(opencruise-usb-mount@<デバイス名>.service から呼ばれる。root で動く)。
-#   opencruise-usb-mount add sdb1     → /run/opencruise-usb/sdb1 に読み取り専用でマウント
-#   opencruise-usb-mount remove sdb1  → 外す
+# USB メモリをつなぐ / 外す(opencruise-usb-mount@<デバイス名>.service から呼ばれる。root で動く)。
+#   opencruise-usb-mount add sdb1     → /run/opencruise-usb/sdb1 にマウント(書き込みもできる)
+#   opencruise-usb-mount remove sdb1  → 書き込みを終えてから外す
 # アプリ(設定 > システム > アップデート)は /run/opencruise-usb/*/ の直下と opencruise-update/ にある .ocapp を探す。
+# カメラ画面の録画は /run/opencruise-usb/*/OpenCruise/ に書く(書き出し・最初から USB に保存)ので、書き込めるようにつなぐ。
+# アプリの「取り外す」は、このサービスを止める(systemctl stop。50-opencruise.rules で opencruise ユーザーに許可)。
 # OS 自体が入っている USB メモリ / SSD(ルートと同じディスク)はつながない。
 set -u
 act="$1"; dev="$2"
@@ -23,9 +25,17 @@ add)
         exit 0
     fi
     mkdir -p "$dir"
-    # FAT / exFAT / NTFS は持ち主が無いので、アプリのユーザー(1000)が読めるようにする。ext4 などはそのまま読み取り専用
-    if mount -o ro,nosuid,nodev,noexec,uid=1000,gid=1000 "/dev/$dev" "$dir" 2>/dev/null \
-       || mount -o ro,nosuid,nodev,noexec "/dev/$dev" "$dir"; then
+    # FAT / exFAT / NTFS は持ち主が無いので、アプリのユーザー(1000)のものとしてつなぐ。
+    # FAT は flush(閉じるたびにすぐ書く。抜かれても壊れにくい)を付ける(exFAT / NTFS は付けられないので外して試す)。
+    # ext4 などは持ち主がファイルシステムの中にあるので、そのまま(書き込めるかはフォルダの権限しだい)。
+    # どれも書き込みでつなげなければ、これまでどおり読み取り専用にする
+    opts=nosuid,nodev,noexec
+    if mount -o rw,$opts,uid=1000,gid=1000,flush "/dev/$dev" "$dir" 2>/dev/null \
+       || mount -o rw,$opts,uid=1000,gid=1000 "/dev/$dev" "$dir" 2>/dev/null \
+       || mount -o rw,$opts "/dev/$dev" "$dir" 2>/dev/null; then
+        echo "opencruise-usb-mount: mounted /dev/$dev on $dir (read-write)"
+    elif mount -o ro,$opts,uid=1000,gid=1000 "/dev/$dev" "$dir" 2>/dev/null \
+       || mount -o ro,$opts "/dev/$dev" "$dir"; then
         echo "opencruise-usb-mount: mounted /dev/$dev on $dir (read-only)"
     else
         echo "opencruise-usb-mount: failed to mount /dev/$dev" >&2
@@ -34,7 +44,10 @@ add)
     fi
     ;;
 remove)
-    umount -l "$dir" 2>/dev/null
+    # 書きかけを書き終えてから外す(使用中で外せなければ、使い終わったときに外す)
+    sync
+    umount "$dir" 2>/dev/null || umount -l "$dir" 2>/dev/null
+
     rmdir "$dir" 2>/dev/null
     echo "opencruise-usb-mount: removed $dir"
     ;;

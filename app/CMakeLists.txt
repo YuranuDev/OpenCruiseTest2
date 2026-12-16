@@ -52,6 +52,9 @@ qt_add_executable(opencruise
     src/ui/ImageImporter.cpp
     src/vehicle/ReverseCamera.cpp
     src/vehicle/CameraWorker.cpp
+    src/camera/CameraStudio.cpp
+    src/camera/StudioCameraWorker.cpp
+    src/camera/StudioRecorder.cpp
     src/audio/AudioSettings.cpp
     src/display/BrightnessController.cpp
     src/core/BootManager.cpp
@@ -79,6 +82,7 @@ qt_add_executable(opencruise
 
 set_source_files_properties(qml/theme/Theme.qml qml/widgets/framework/WidgetRegistry.qml qml/services/WarningAlarm.qml
     qml/services/AlertRules.qml qml/services/VehicleHistory.qml qml/services/VehicleSignals.qml qml/widgets/decoration/DecorationEffects.qml
+    qml/services/CameraStudioFeeder.qml
     PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
 
 qt_add_qml_module(opencruise
@@ -94,6 +98,9 @@ qt_add_qml_module(opencruise
         qml/screens/HomeScreen.qml
         qml/screens/SettingsScreen.qml
         qml/screens/VehicleScreen.qml
+        qml/screens/CameraStudioScreen.qml
+        qml/screens/CameraStudioItemPanel.qml
+        qml/services/CameraStudioFeeder.qml
         qml/settings/SettingsCategory.qml
         qml/settings/SettingsCategoryButton.qml
         qml/settings/SettingsPage.qml
@@ -115,12 +122,14 @@ qt_add_qml_module(opencruise
         qml/settings/SettingsSlider.qml
         qml/settings/SettingsColorBar.qml
         qml/settings/SettingsColorPicker.qml
+        qml/settings/WidgetColorSetting.qml
         qml/settings/SettingsDeviceList.qml
         qml/settings/pages/SettingsPageAndroidAuto.qml
         qml/settings/pages/SettingsPageNotifications.qml
         qml/settings/pages/SettingsPageVehicle.qml
         qml/settings/pages/SettingsPageAlerts.qml
         qml/settings/pages/SettingsPageCamera.qml
+        qml/settings/pages/SettingsPageRecording.qml
         qml/screens/ReverseCameraView.qml
         qml/screens/GuideShapeControls.qml
         qml/screens/ShutdownScreen.qml
@@ -265,6 +274,19 @@ if(OPENCRUISE_ENABLE_ALSA AND ALSA_FOUND)
     message(STATUS "ALSA ${ALSA_VERSION}: 音を ALSA の機器へ直接出します")
 else()
     message(STATUS "ALSA を使いません(OPENCRUISE_ENABLE_ALSA=OFF): 音は Qt の音声入出力で出します")
+endif()
+# カメラ画面の録画(シーンを合成して H.264 / MP4 に書く。src/camera/StudioRecorder)は GStreamer を直接使う。
+# 無ければ録画なしでビルドする(画面は「録画は使えません」と出す)。sudo apt install libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev
+option(OPENCRUISE_ENABLE_RECORDER "カメラ画面の録画(GStreamer が必要)" ON)
+if(OPENCRUISE_ENABLE_RECORDER)
+    pkg_check_modules(GSTREC QUIET IMPORTED_TARGET gstreamer-1.0 gstreamer-app-1.0 gstreamer-video-1.0)
+endif()
+if(OPENCRUISE_ENABLE_RECORDER AND GSTREC_FOUND)
+    target_link_libraries(opencruise PRIVATE PkgConfig::GSTREC)
+    target_compile_definitions(opencruise PRIVATE OPENCRUISE_WITH_GST)
+    message(STATUS "GStreamer: カメラ画面の録画を有効にします")
+else()
+    message(STATUS "GStreamer(gstreamer-app-1.0)が見つかりません: カメラ画面の録画は無効です")
 endif()
 target_compile_options(opencruise PRIVATE -Wall -Wextra)
 

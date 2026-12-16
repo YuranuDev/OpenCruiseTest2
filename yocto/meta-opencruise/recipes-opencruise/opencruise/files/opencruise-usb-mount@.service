@@ -1,6 +1,6 @@
-# USB メモリを読み取り専用でつなぐ(80-opencruise-usb.rules が挿したときに起動し、抜くと止まる)
+# USB メモリをつなぐ(80-opencruise-usb.rules が挿したときに起動し、抜くと止まる。アプリの「取り外す」でも止まる)
 [Unit]
-Description=Mount USB storage %I read-only for OpenCruise updates
+Description=Mount USB storage %I for OpenCruise (updates, recordings)
 BindsTo=dev-%i.device
 After=dev-%i.device
 

@@ -21,6 +21,7 @@ const QString kAaCornerKey = QStringLiteral("widgets/aaCorner");
 const QString kAaColsKey = QStringLiteral("widgets/aaCols");
 const QString kAaRowsKey = QStringLiteral("widgets/aaRows");
 const QString kAlertRulesKey = QStringLiteral("alerts/rules");
+const QString kPaletteKey = QStringLiteral("widgets/palette");
 constexpr int kGridCols = 12;
 constexpr int kGridRows = 6;
 constexpr int kAaMinCols = 4;
@@ -35,7 +36,23 @@ WidgetStore::WidgetStore(QObject *parent) : QObject(parent) {
     aaCols_ = std::clamp(store.value(kAaColsKey, 9).toInt(), kAaMinCols, kGridCols);
     aaRows_ = std::clamp(store.value(kAaRowsKey, kGridRows).toInt(), kAaMinRows, kGridRows);
     alertRulesJson_ = store.value(kAlertRulesKey).toString();
+    paletteJson_ = store.value(kPaletteKey).toString();
 }
+
+void WidgetStore::setPaletteJson(const QString &json) {
+    if (paletteJson_ == json) {
+        return;
+    }
+    paletteJson_ = json;
+    QSettings store = openStore();
+    if (json.isEmpty()) {
+        store.remove(kPaletteKey);
+    } else {
+        store.setValue(kPaletteKey, json);
+    }
+    emit paletteJsonChanged();
+}
+
 
 void WidgetStore::setAlertRulesJson(const QString &json) {
     if (alertRulesJson_ == json) {

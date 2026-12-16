@@ -59,6 +59,8 @@ Rectangle {
         SettingsCategory { group: "vehicle"; icon: "speed";         title: "車両データ";     description: "データ元(ノード)・同じ項目の選び方・ダミー"; page: SettingsPageVehicle {} },
         SettingsCategory { group: "vehicle"; icon: "warning";       title: "警告・注意";     description: "条件を決めて音・通知で知らせる";         page: SettingsPageAlerts {} },
         SettingsCategory { group: "vehicle"; icon: "videocam";      title: "バックカメラ";   description: "自動の切り替え・カメラ・映し方";         page: SettingsPageCamera {} },
+        SettingsCategory { group: "vehicle"; icon: "movie";         title: "カメラ・録画";   description: "カメラ画面で録る動画の形式・保存先";     page: SettingsPageRecording {} },
+
         SettingsCategory { group: "phone";   icon: "android";       title: "Android Auto";   description: "接続状態・ダミーデータ・映像・映像の配置";             page: SettingsPageAndroidAuto {} },
         SettingsCategory { group: "phone";   icon: "notifications"; title: "スマホ通知";     description: "通知のポップアップ";                     page: SettingsPageNotifications {} },
         SettingsCategory { group: "system";  icon: "system_update"; title: "アップデート";   description: "USB メモリ・ネットからアプリを更新・前の版に戻す"; page: SettingsPageUpdate {} },

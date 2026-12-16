@@ -336,6 +336,9 @@ ApplicationWindow {
 
         // 警告・注意のルール(設定 > 警告・注意)。メーターが無くても動くよう、起動時に作っておく(シングルトンは使われるまで作られない)
         readonly property bool alertRulesLoaded: AlertRules.loaded
+        // カメラ画面の車の値(録画に重ねる文字)。画面を閉じても録画中は作り続けるので、起動時に作っておく
+        readonly property bool cameraStudioFeederRunning: CameraStudioFeeder.running
+
         // 警告音(警告・注意のルール)。鳴らす場所はここだけ。どの警告が鳴っているかは WarningAlarm が管理する
         Connections {
             target: WarningAlarm
@@ -800,6 +803,7 @@ ApplicationWindow {
             showAa: window.showAa
             onOpenSettings: stack.push(settingsComponent)
             onOpenVehicle: stack.push(vehicleComponent)
+            onOpenCamera: stack.push(cameraComponent)
             onGoHome: window.showAa = false
             onOpenAndroidAuto: window.showAa = true
         }
@@ -810,6 +814,14 @@ ApplicationWindow {
         SettingsScreen {
             onBack: stack.pop()
             onOpenThemeEditorRequested: window.openThemeEditor()
+        }
+    }
+
+    // カメラ画面(メニューの「カメラ」。カメラ・日時・車の値・文字を置いて録画する)
+    Component {
+        id: cameraComponent
+        CameraStudioScreen {
+            onBack: stack.pop()
         }
     }
 

@@ -16,6 +16,7 @@ Rectangle {
     color: "transparent"   // 背景は Main.qml の ThemeBackground(テーマの背景色・模様・画像)
     signal openSettings()
     signal openVehicle()
+    signal openCamera()
     signal goHome()
     signal openAndroidAuto()
 
@@ -97,6 +98,7 @@ Rectangle {
         aaAvailable: androidAuto.stateKey === "streaming"
         onOpenSettings: root.openSettings()
         onOpenVehicle: root.openVehicle()
+        onOpenCamera: root.openCamera()
         onOpenAndroidAuto: root.openAndroidAuto()
         aaArea: aaWidgets
     }
@@ -539,7 +541,7 @@ Rectangle {
             visible: systemStats.showInMenu
         }
 
-        // 下段: 大型ボタン 6 つ(初期画面のナビバーと同じ内容・並び。終了ボタンは置かない)
+        // 下段: 大型ボタン 7 つ(初期画面のナビバーと同じ内容・並び。終了ボタンは置かない)
         Item {
             id: sheetButtons
             anchors {
@@ -548,7 +550,7 @@ Rectangle {
                 leftMargin: Theme.margin * 1.5; rightMargin: Theme.margin * 1.5
                 bottom: parent.bottom; bottomMargin: Theme.margin * 1.5 + sheet.cornerRadius
             }
-            readonly property real cellW: (width - 5 * Theme.margin) / 6
+            readonly property real cellW: (width - 6 * Theme.margin) / 7
 
             LauncherTile {
                 x: 0; width: sheetButtons.cellW; height: sheetButtons.height; unit: root.sheetUnit
@@ -576,7 +578,7 @@ Rectangle {
                 onClicked: root.showMock("オーディオ操作")
             }
             LauncherTile {
-                x: 4 * (sheetButtons.cellW + Theme.margin); width: sheetButtons.cellW; height: sheetButtons.height; unit: root.sheetUnit
+                x: 5 * (sheetButtons.cellW + Theme.margin); width: sheetButtons.cellW; height: sheetButtons.height; unit: root.sheetUnit
                 icon: "dashboard_customize"; title: "編集"
                 selected: root.showAa ? root.aaEditing : launcher.editing
                 // フルスクリーンでない Android Auto 画面なら、その画面のウィジェットと映像の場所を編集する。それ以外は初期画面で編集
@@ -592,7 +594,13 @@ Rectangle {
                 onClicked: { root.menuOpen = false; root.openVehicle() }
             }
             LauncherTile {
-                x: 5 * (sheetButtons.cellW + Theme.margin); width: sheetButtons.cellW; height: sheetButtons.height; unit: root.sheetUnit
+                x: 4 * (sheetButtons.cellW + Theme.margin); width: sheetButtons.cellW; height: sheetButtons.height; unit: root.sheetUnit
+                icon: "videocam"; title: cameraStudio.recording ? "録画中" : "カメラ"
+                selected: cameraStudio.recording
+                onClicked: { root.menuOpen = false; root.openCamera() }
+            }
+            LauncherTile {
+                x: 6 * (sheetButtons.cellW + Theme.margin); width: sheetButtons.cellW; height: sheetButtons.height; unit: root.sheetUnit
                 icon: "settings"; title: "設定"
                 onClicked: { root.menuOpen = false; root.openSettings() }
             }

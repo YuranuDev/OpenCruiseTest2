@@ -86,7 +86,12 @@ WidgetBase {
     // 針の反対側の出っ張り: 長さ(半径に対する %)、先の幅(針の根元の幅に対する %)、色("same" か未設定なら針と同じ)
     readonly property real tailLength: Math.max(5, Math.min(60, Number(config.tailLength) || 22)) / 100
     readonly property real tailWidth: Math.max(20, Math.min(200, Number(config.tailWidth) || 64)) / 100
-    readonly property bool tailOwnColor: config.tailColor !== undefined && config.tailColor !== "same"
+    // 色の設定は、ダークテーマ用(config[key])とホワイトテーマ用(config[key + "Light"]。空ならダーク用と同じ)を持てる
+    function themedValue(key) {
+        const light = config[key + "Light"]
+        return !Theme.night && light !== undefined && light !== "" ? light : config[key]
+    }
+    readonly property bool tailOwnColor: themedValue("tailColor") !== undefined && themedValue("tailColor") !== "same"
     readonly property color tailColor: configuredColor("tailColor", needleColor)
     readonly property real hubSize: Math.max(0.08, Math.min(0.5, (config.hubSize || 16) / 100))   // 直径 / 半径
     // 針の色。針の無いマーカーは三角の印、リングは帯(警告・注意の範囲以外)にこの色を使う
@@ -96,9 +101,9 @@ WidgetBase {
     readonly property color hubColor: configuredColor("hubColor", Theme.panel)
     // 色に「パネル」を選んだ部品(針・出っ張り・マーカーの印と線・リングの帯)は、背景に溶けないよう縁取りする
     // (中心円はもともと縁取りがある)。出っ張りの縁は、中心円の縁と同じ暗い色(dialLine)
-    readonly property bool needleOutline: config.needleColor === "panel"
-    readonly property bool tailOutline: tailOwnColor ? config.tailColor === "panel" : needleOutline
-    readonly property bool lineOutline: config.lineColor === "panel"
+    readonly property bool needleOutline: themedValue("needleColor") === "panel"
+    readonly property bool tailOutline: tailOwnColor ? themedValue("tailColor") === "panel" : needleOutline
+    readonly property bool lineOutline: themedValue("lineColor") === "panel"
     readonly property color outlineColor: dialFgDim
     // 警告中: 針・出っ張り・中心円を赤にする。塗りは 3 つとも同じ赤、縁(出っ張り・中心円)も同じ暗い赤にそろえる
     // (注意中は針・中心円の色を変えず、目盛りの外側の注意の帯を光らせて知らせる)
@@ -106,7 +111,7 @@ WidgetBase {
     readonly property color warnEdge: Theme.mix(Theme.error, "#000000", 0.35)
 
     function configuredColor(key, fallback) {
-        const value = String(config[key] || "")
+        const value = String(themedValue(key) || "")
         if (value === "theme") return Theme.accent
         if (value === "panel") return Theme.panel
         return /^#[0-9a-f]{6}$/i.test(value) ? Qt.color(value) : fallback
@@ -1088,7 +1093,7 @@ WidgetBase {
                     readonly property real base: Math.max(4, dial.rpx * 0.07)
                     // レトロは、針の色が「テーマ」のままなら赤い針にする
                     readonly property color needleFill: root.warning ? root.warnFill
-                        : (root.lightFace && (root.config.needleColor === undefined || root.config.needleColor === "theme")
+                        : (root.lightFace && (root.themedValue("needleColor") === undefined || root.themedValue("needleColor") === "theme")
                            ? "#c62828" : root.needleColor)
                     // 出っ張りの色(色を決めていなければ針と同じ。警告中は色を決めていても赤)
                     readonly property color tailFill: root.warning ? root.warnFill : (root.tailOwnColor ? root.tailColor : needleFill)
@@ -1301,7 +1306,8 @@ WidgetBase {
                 // レトロは、中心円の色が「パネル」のままなら濃い色にする
                 // 警告中は、針・出っ張りと同じ赤で塗り、縁も出っ張りの縁と同じ暗い赤(注意中は変えない)
                 color: root.warning ? root.warnFill
-                     : root.lightFace && (root.config.hubColor === undefined || root.config.hubColor === "panel") ? "#2a2622" : root.hubColor
+                     : root.lightFace && (root.themedValue("hubColor") === undefined || root.themedValue("hubColor") === "panel") ? "#2a2622" : root.hubColor
+
                 border.width: Math.max(1, dial.rpx * 0.02)
                 border.color: root.warning ? root.warnEdge : root.dialLine
             }

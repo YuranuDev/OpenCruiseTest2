@@ -212,7 +212,7 @@ struct ImportResult {
 
 ImageImporter::ImageImporter(const QString &backgroundDir, const QString &decorationDir, const QString &soundDir, QObject *parent)
     : QObject(parent), backgroundDir_(backgroundDir), decorationDir_(decorationDir), soundDir_(soundDir) {
-    // UpdateManager と同じ場所(USB メモリは opencruise-usb-mount が読み取り専用でつなぐ)
+    // UpdateManager と同じ場所(USB メモリは opencruise-usb-mount がつなぐ)
     usbDir_ = qEnvironmentVariable("OPENCRUISE_USB_DIR", QStringLiteral("/run/opencruise-usb"));
     cleanStaleParts();
 

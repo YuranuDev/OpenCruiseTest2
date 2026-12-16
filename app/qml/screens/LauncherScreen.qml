@@ -1,5 +1,5 @@
 // 初期画面(ランチャー): 最上部にステータスバー(中央にウィジェットのページのタブ)、中央はウィジェット配置エリア
-// (ページごと。時計・あいさつもウィジェット)、下部にナビバー(大型ボタン 6 つ。Android Auto 画面へ移るボタンもここ)。
+// (ページごと。時計・あいさつもウィジェット)、下部にナビバー(大型ボタン 7 つ。Android Auto 画面へ移るボタンもここ)。
 // 運転中でも迷わないよう、操作は下部バーに集約する。未実装の機能は押すとモック通知を出す。
 // 飾りの画像(キャラなど): ページごとに、画面のどこにでも置ける(ステータスバー・ナビバーの上も)。
 //  奥(ウィジェット・バーの後ろ)・パネル(ウィジェットのパネルの上、中身の下)・手前(ウィジェットの前。タッチは下へ通す)の 3 層。
@@ -14,6 +14,7 @@ Item {
     property bool aaAvailable: false
     signal openSettings()
     signal openVehicle()
+    signal openCamera()
     signal openAndroidAuto()
 
     // 画面サイズに合わせた拡大率。1280x720 を基準に、800x480 でも収まるようにする
@@ -88,7 +89,7 @@ Item {
         else settingsDialog.show(entries[0].wid)
     }
 
-    // ---- 下部: ナビバー(大型ボタン 6 つ。左端はホーム=この画面) ----
+    // ---- 下部: ナビバー(大型ボタン 7 つ。左端はホーム=この画面) ----
     Item {
         id: bar
         anchors {
@@ -96,7 +97,7 @@ Item {
             leftMargin: Theme.margin * 1.5; rightMargin: Theme.margin * 1.5; bottomMargin: Theme.margin * 1.5
         }
         height: Math.max(76, parent.height * 0.15)
-        readonly property real cellW: (width - 5 * root.gap) / 6
+        readonly property real cellW: (width - 6 * root.gap) / 7
 
         LauncherTile {
             x: 0; width: bar.cellW; height: bar.height; unit: root.unit ; selected: !root.editing
@@ -123,7 +124,7 @@ Item {
             onClicked: root.showMock("オーディオ操作")
         }
         LauncherTile {
-            x: 4 * (bar.cellW + root.gap); width: bar.cellW; height: bar.height; unit: root.unit
+            x: 5 * (bar.cellW + root.gap); width: bar.cellW; height: bar.height; unit: root.unit
             // ウィジェットの編集モードに入る・出る(編集中は上に編集用のバー。追加もそこから)
             icon: "dashboard_customize"; title: root.editing ? "編集を終了" : "編集"
             selected: root.editing
@@ -134,8 +135,15 @@ Item {
             icon: "directions_car"; title: "車両"
             onClicked: { root.setEditing(false); root.openVehicle() }
         }
+        // カメラ画面(カメラ・日時・車の値・文字を置いて録画。録画中は赤い点)
         LauncherTile {
-            x: 5 * (bar.cellW + root.gap); width: bar.cellW; height: bar.height; unit: root.unit
+            x: 4 * (bar.cellW + root.gap); width: bar.cellW; height: bar.height; unit: root.unit
+            icon: "videocam"; title: cameraStudio.recording ? "録画中" : "カメラ"
+            selected: cameraStudio.recording
+            onClicked: { root.setEditing(false); root.openCamera() }
+        }
+        LauncherTile {
+            x: 6 * (bar.cellW + root.gap); width: bar.cellW; height: bar.height; unit: root.unit
             icon: "settings"; title: "設定"
             onClicked: { root.setEditing(false); root.openSettings() }
         }

@@ -511,6 +511,9 @@ write_auto() {
             echo 'WKS_FILE = "opencruise-x86.wks.in"'
             echo 'IMAGE_FSTYPES = "wic wic.bmap"'
             echo 'IMAGE_INSTALL:append = " linux-firmware-i915 linux-firmware-iwlwifi-7265d linux-firmware-iwlwifi-8000c linux-firmware-iwlwifi-8265"'
+            echo '# カメラ画面の録画を GPU(VA-API の vah264enc)で H.264 にする: Intel のメディアドライバー(meta-intel)'
+            echo 'IMAGE_INSTALL:append = " intel-media-driver"'
+
         fi
         if [ "$SRC_MODE" = local ]; then
             echo '# アプリのソースは、このリポジトリのフォルダをそのまま使う(手元の修正がすぐ入る)'
