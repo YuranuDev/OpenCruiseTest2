@@ -1,0 +1,1 @@
+# OpenCruise: ディスクを探さず、起動したディスクの /EFI/BOOT/grub.cfg を使う(grub-efi_%.bbappend を参照)

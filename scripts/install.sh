@@ -29,6 +29,8 @@ set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO="$(cd "$HERE/.." && pwd)"
 APP="$REPO/build/app/opencruise"
+# ビルド済みのアプリのインストーラー(scripts/make-app-installer.sh)から入れたとき。パッケージとビルドは済んでいるので出さない
+PREBUILT=0; [ -f "$REPO/PREBUILT" ] && PREBUILT=1
 STATE_DIR=/etc/opencruise
 STATE="$STATE_DIR/install.state"
 LOG=/var/log/opencruise-install.log
@@ -197,9 +199,10 @@ qt6-base-dev qt6-declarative-dev qt6-multimedia-dev qt6-qpa-plugins
 qml6-module-qtquick qml6-module-qtquick-controls qml6-module-qtquick-layouts qml6-module-qtquick-window
 qml6-module-qtquick-templates qml6-module-qtqml qml6-module-qtqml-workerscript qml6-module-qtmultimedia
 qml6-module-qtquick-effects qml6-module-qt5compat-graphicaleffects qml6-module-qtquick-shapes
+libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev
 libopenh264-dev libdrm-dev libasound2-dev
 libboost-system-dev libboost-log-dev libprotobuf-dev protobuf-compiler libusb-1.0-0-dev libssl-dev"
-PKGS_RUN="fonts-noto-cjk alsa-utils v4l-utils pciutils power-profiles-daemon libinput-tools
+PKGS_RUN="gstreamer1.0-plugins-good gstreamer1.0-plugins-bad fonts-noto-cjk alsa-utils v4l-utils pciutils power-profiles-daemon libinput-tools
 polkitd pkexec udev whiptail"
 
 do_packages() {
@@ -587,6 +590,7 @@ ITEMS=(
     audio    "音(ALSA を直接使う・試す)" on
     boot     "起動画面と自動起動" on
 )
+[ "$PREBUILT" -eq 1 ] && ITEMS=("${ITEMS[@]:6}")   # 先頭の「パッケージ」「ビルド」を外す
 is_cfmx5 && ITEMS+=(cfmx5 "CF-MX5: AC を挿したら起動する" on)
 SELECTED="$(ui_checklist "入れるもの" "入れるものを選んでください。とくに「権限」は、アプリの多くの機能に要ります。" "${ITEMS[@]}" | xargs)" || exit 0
 [ -n "$SELECTED" ] || { echo "何も選ばれなかったので終わります"; exit 0; }

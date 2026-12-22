@@ -6,6 +6,7 @@
 scripts/build-os.sh --check       # ビルドできる PC か確認(何も変えない)
 scripts/build-os.sh               # ウィザード(PC の準備 → 質問 → 取得 → 設定 → ビルド → 書き込み)
 scripts/build-os.sh --build       # 前の答えのままやり直す / 途中から再開
+scripts/build-os.sh --installer   # 対象の PC に入れるためのフォルダを作る(--build でも最後に作る。下の「対象の PC に入れる」)
 scripts/build-os.sh --flash       # できたイメージを USB メモリ / SSD へ書き込む
 scripts/build-os.sh --shell       # bitbake を自分で触るシェル
 scripts/build-os.sh --status      # 答え・レイヤーの版・前回のビルド結果
@@ -34,8 +35,25 @@ scripts/build-os.sh --os-update   # OS 全体の更新ファイル(.raucb)を作
 | (アプリのレシピが入れるもの) `/usr/share/opencruise/coreboot/` | リポジトリの `coreboot/`(起動ロゴ `bootlogo.bmp`)をそのまま置いたもの。coreboot の起動ロゴを変えるときの元データ |
 | `files/wic/opencruise-x86.wks.in` | x86 UEFI ディスク(EFI(GRUB)+ OS の面 A / B(各 2GB)+ /home 2GB)。wrynose は `files/wic/` しか探さない |
 | `files/wic/opencruise-grub.cfg.in` | GRUB の設定。grubenv(RAUC が書く)を見て、起動する面を選ぶ。3 回続けて「起動できた」印が付かない面は飛ばす |
+| `recipes-bsp/grub/` | GRUB に埋め込む設定の差し替え。標準のものは、ほかのディスク(挿さっている USB メモリなど)の設定を読んでしまうことがある |
 | `recipes-core/opencruise-ab/` | どちらの面でも /home と /boot/efi をつなぐマウント、アプリのユーザーが RAUC を使える D-Bus の許可 |
 | `dynamic-layers/rauc/` | meta-rauc があるときだけ読む: RAUC の設定(`system.conf`)と、OS の更新ファイルのレシピ(`opencruise-os-bundle`) |
+
+## 対象の PC に入れる(インストーラーのフォルダ)
+
+ビルドが終わると `<作業フォルダ>/installer/opencruise-os-installer-<ビルド番号>/` ができます(x86 実機のみ)。
+対象の PC の内蔵ディスクに OS を入れるための一式で、**フォルダの中身を USB メモリにコピーするだけ**で使えます。
+
+1. USB メモリを FAT32 でフォーマットし、フォルダの「中身」(`EFI`・`opencruise-os`・`install.sh`・`README.txt`)を直下にコピーする
+2. 対象の PC をその USB メモリで起動する(UEFI。セキュアブートはオフ)。小さな起動環境が立ち上がり、`install.sh` が動く
+3. ディスクの番号を選び、確認のためにディスクの名前を入力する(**選んだディスクの中身はすべて消える**)
+4. 終わったら USB メモリを抜いて Enter。/home は、ディスクの残り全部に広がる
+
+- 起動環境の画面は日本語を出せないので英語。ほかの Linux(ライブ USB など)で `sudo sh install.sh` としてもよく、そのときは日本語で出る
+- 消す前に、ファイルの sha256 と展開できることを確かめ、書いたあとに読み直して確かめる。USB メモリ自身・動いている OS のディスク・小さいディスクは選べない
+- 作りは `scripts/make-os-installer.sh`・`scripts/installer/`(install.sh と README)、`recipes-core/images/opencruise-installer-initramfs.bb` と
+  `recipes-core/opencruise-installer/`(起動環境)、`files/kernel/opencruise-storage.cfg`(ディスクなどのドライバーをカーネルに組み込む)
+- OS を入れ替えず、Ubuntu / Debian にアプリだけを入れるフォルダは `scripts/make-app-installer.sh`(リポジトリ直下の README)
 
 ## アプリの更新(USB メモリ・ネット)
 
@@ -133,8 +151,10 @@ cat /sys/class/dmi/id/product_name /sys/class/dmi/id/board_name   # 機種名(�
 - 確認済み(OS の更新): meta-rauc(wrynose)を足した構成で `bitbake -p` と `bitbake -g opencruise-os-bundle`(依存関係の解決)がエラー・警告なしで通る。
   署名の鍵の自動作成と、その鍵で作ったバンドルの署名の確認(PC の rauc 1.11 で)。GRUB 設定の文法(grub-script-check)。
   `opencruise-launch` の「OS のアプリのほうが新しければ OS のアプリ」(PC 上で、ダミーのアプリで)
-- 未確認: 実際のコンパイル(数時間かかる)と実機での起動、GRUB での起動と面の切り替え・3 回失敗したときの戻し、
-  rauc install の実機での動作、Wi-Fi・USB の自動マウントの実機での動作
+- 確認済み(QEMU の UEFI。ダミーの OS と Ubuntu のカーネルで): インストーラーの USB メモリからの起動 → 書き込み → 内蔵ディスクからの起動、
+  /home の拡大、入れ直し、壊れたファイルのときに何も消さずに止まること。GRUB の面の切り替えと、3 回失敗したときの戻し
+- 未確認: 実際のコンパイル(数時間かかる)と実機での起動、rauc install の実機での動作、Wi-Fi・USB の自動マウントの実機での動作
+
 
 
 失敗したら `<作業フォルダ>/logs/`(`build-*.log` と、失敗した作業のログの写し `failed-*.log`)を見てください。

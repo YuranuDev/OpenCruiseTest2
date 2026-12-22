@@ -15,7 +15,7 @@ set A_OK=1
 set B_OK=0
 set A_TRY=0
 set B_TRY=0
-load_env
+if [ -s "$prefix/grubenv" ]; then load_env; fi
 
 # この GRUB を読み込んだディスク(EFI のパーティション $root = "hd0,gpt1" の "hd0")。面はその 2 番目と 3 番目
 regexp --set=1:bootdisk '^([^,]+),' "$root"
@@ -51,7 +51,8 @@ else
     if [ "$B_TRY" = "0" ]; then set B_TRY=1; elif [ "$B_TRY" = "1" ]; then set B_TRY=2; else set B_TRY=3; fi
     set part=gpt3
 fi
-save_env A_TRY B_TRY
+if [ -s "$prefix/grubenv" ]; then save_env A_TRY B_TRY; fi
+
 
 export slot
 export part

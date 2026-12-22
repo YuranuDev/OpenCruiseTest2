@@ -87,6 +87,17 @@ sudo scripts/install.sh --uninstall   # このインストーラーが入れた�
 入れたものは `/etc/opencruise/install.state`、ログは `/var/log/opencruise-install.log`。グループは次のログイン（自動起動ならアプリの次の起動）から効く。
 `--yes` で質問せずにおすすめの内容を入れる、`--no-tui` でダイアログを使わず文字だけで進める、`--user <名前>` でアプリを動かすユーザーを決める。
 
+## ほかの PC に入れる（コピーするだけのインストーラー）
+
+ビルドした PC で 1 つのフォルダを作り、対象の PC へコピーして、中の `install.sh` を実行するだけで入る。対象の PC でのビルドは要らない。
+
+| 入れるもの | フォルダを作る | 対象の PC で |
+|---|---|---|
+| **アプリだけ**（今の Ubuntu / Debian は残す） | `scripts/make-app-installer.sh` → `build/installer/opencruise-app-installer-<日時>/` | フォルダをコピーして `sudo bash install.sh`。必要なパッケージも入っているので、ネットは要らない。**ビルドした PC と同じ OS の版**（例: Ubuntu 24.04）が要る |
+| **専用 OS 丸ごと**（ディスクの中身は消える） | `scripts/build-os.sh --build`（または `--installer`）→ `<作業フォルダ>/installer/opencruise-os-installer-<番号>/` | フォルダの中身を FAT32 の USB メモリにコピーして、それで起動する（詳しくは [yocto/README.md](yocto/README.md)） |
+
+使い方は、それぞれのフォルダの `README.txt` にも入っている。
+
 ## ビルド条件
 
 Ubuntu 24.04 で確認。必要パッケージ：
@@ -97,6 +108,7 @@ sudo apt install build-essential cmake ninja-build pkg-config \
   qml6-module-qtquick-layouts qml6-module-qtquick-window qml6-module-qtquick-templates \
   qml6-module-qtqml qml6-module-qtqml-workerscript qml6-module-qtmultimedia \
   qt6-multimedia-dev libopenh264-dev \
+  libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev gstreamer1.0-plugins-good gstreamer1.0-plugins-bad \
   libboost-system-dev libboost-log-dev libprotobuf-dev protobuf-compiler libusb-1.0-0-dev libssl-dev \
   libasound2-dev fonts-noto-cjk
 ```

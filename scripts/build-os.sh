@@ -5,6 +5,9 @@
 #   scripts/build-os.sh              ウィザード(PC の確認 → 質問 → 取得 → 設定 → ビルド → 書き込み)
 #   scripts/build-os.sh --check      ビルドできる PC かを確かめるだけ(何も変えない)
 #   scripts/build-os.sh --build      前の答えのまま、取得・設定・ビルドをやり直す(途中からの再開もこれ)
+#   scripts/build-os.sh --installer  ビルド済みの OS から、対象の PC に入れるためのフォルダを作る(x86 実機のみ。--build でも最後に作る)。
+#                                    <作業フォルダ>/installer/opencruise-os-installer-<番号>/ の中身を FAT32 の USB メモリにコピーして、
+#                                    対象の PC をそれで起動すると、install.sh が動いて内蔵ディスクに入れられる
 #   scripts/build-os.sh --flash      できたイメージを USB メモリ / SSD へ書き込む(sudo を使う)
 #   scripts/build-os.sh --shell      BitBake を自分で触るシェルを開く
 #   scripts/build-os.sh --status     今の答え・レイヤーの版・前回のビルドの結果を見る
@@ -36,6 +39,7 @@
 #
 # 作業フォルダの中身:
 #   sources/            openembedded-core・bitbake・meta-openembedded・meta-qt6・meta-intel・meta-rauc(OS の A/B 更新)
+#   installer/          対象の PC に入れるためのフォルダ(--build / --installer が作る。古いものは消してよい)
 #   rauc-keys/          OS の更新ファイルに署名する鍵と証明書(初回に自動で作る。消すと、それまでに書き込んだ車へは
 #                       OS の更新を入れられなくなる(書き込み直しが要る)。ほかの PC でビルドするときはこのフォルダごと写す)
 #   build/conf/         bblayers.conf(このスクリプトが作る)/ auto.conf(答えから作る。毎回作り直す)/
@@ -73,6 +77,7 @@ while [ $# -gt 0 ]; do
         --check) MODE=check; shift ;;
         --build) MODE=build; shift ;;
         --flash) MODE=flash; shift ;;
+        --installer) MODE=installer; shift ;;
         --shell) MODE=shell; shift ;;
         --status) MODE=status; shift ;;
         --app-update) MODE=appupdate; shift ;;
@@ -663,9 +668,26 @@ do_build() {
     if [ "$rc" -ne 0 ]; then ng "ビルドに失敗しました(終了コード $rc)。ログ: $log"; report_failure "$log"; return 1; fi
     ok "ビルドしました: $TARGET"
     local img; img="$(image_file)"
-    if [ -n "$img" ]; then ok "ディスクイメージ: $img"
+    if [ -n "$img" ]; then ok "ディスクイメージ: $img"; do_installer || return 1
     elif [ "$MACHINE" = qemux86-64 ]; then info "QEMU で試す: $0 --shell を開いて  runqemu qemux86-64 $TARGET slirp nographic"
     else info "成果物: $BUILD/tmp/deploy/images/$MACHINE/"; fi
+}
+
+# ============================================================================ インストーラーのフォルダ
+# 対象の PC にコピーするだけで入れられるフォルダを作る(中身は scripts/make-os-installer.sh と scripts/installer/)。
+# 起動環境(opencruise-installer-initramfs)は小さいので、OS がビルド済みなら数分で終わる
+do_installer() {
+    step "インストーラーのフォルダ"
+    [ "$MACHINE" = intel-corei7-64 ] || { ng "インストーラーは x86 実機(intel-corei7-64)のときだけ作れます(今: $MACHINE)"; return 1; }
+    [ -f "$BUILD/conf/auto.conf" ] || { ng "設定がありません。先にウィザードを実行してください"; return 1; }
+    [ -n "$(image_file)" ] || { ng "OS のイメージ(.wic)がありません。先にビルドしてください(--build)"; return 1; }
+    local log rc; log="$LOGS/installer-$(date +%Y%m%d-%H%M%S).log"
+    in_env bitbake opencruise-installer-initramfs 2>&1 | tee "$log"; rc="${PIPESTATUS[0]}"
+    [ "$rc" -eq 0 ] || { ng "インストーラーの起動環境のビルドに失敗しました。ログ: $log"; report_failure "$log"; return 1; }
+    run_logged bash "$HERE/make-os-installer.sh" "$BUILD/tmp/deploy/images/$MACHINE" "$TARGET-$MACHINE" "$WORKDIR/installer" \
+        || { ng "インストーラーのフォルダを作れませんでした"; return 1; }
+    ok "インストーラー: $(ls -dt "$WORKDIR"/installer/opencruise-os-installer-* | head -n 1)"
+    info "このフォルダの「中身」を FAT32 の USB メモリの直下にコピーし、対象の PC をその USB メモリで起動してください(詳しくは中の README.txt)"
 }
 
 # ============================================================================ 書き込み
@@ -886,6 +908,7 @@ case "$MODE" in
     status) do_status ;;
     appupdate) do_app_update; rc=$?; print_summary; exit "$rc" ;;
     osupdate) do_os_update; rc=$?; print_summary; exit "$rc" ;;
+    installer) do_installer; rc=$?; print_summary; exit "$rc" ;;
 
     releasepack) do_release_pack; rc=$?; print_summary; exit "$rc" ;;
     shell)  do_shell ;;

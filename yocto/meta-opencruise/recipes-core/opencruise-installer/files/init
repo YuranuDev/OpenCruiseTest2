@@ -1,0 +1,60 @@
+#!/bin/sh
+# OpenCruise OS インストーラーの起動環境の /init(RAM の上だけで動く)。
+# 起動した USB メモリ(ビルド番号が同じインストーラーのフォルダ)を探して読み取り専用でつなぎ、その中の install.sh を実行する。
+# Linux の画面(tty)は日本語を出せないので、英語で出す。
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin HOME=/root TERM=linux
+mkdir -p /proc /sys /dev /tmp /run /media /etc
+mount -t proc proc /proc
+mount -t sysfs sysfs /sys
+mount -t devtmpfs devtmpfs /dev 2>/dev/null   # カーネルがつないでいれば失敗するだけ
+exec < /dev/console > /dev/console 2>&1
+mount -t tmpfs tmpfs /tmp
+mount -t tmpfs tmpfs /run
+[ -d /sys/firmware/efi/efivars ] && mount -t efivarfs efivarfs /sys/firmware/efi/efivars 2>/dev/null
+[ -e /etc/mtab ] || ln -s /proc/mounts /etc/mtab
+
+WANT="$(sed -n 's/.*opencruise\.installer=\([0-9A-Za-z._-]*\).*/\1/p' /proc/cmdline)"
+SRC=""
+find_media() {
+    for sys in /sys/class/block/*; do
+        name="${sys##*/}"
+        case "$name" in loop*|ram*|zram*|sr*|fd*) continue ;; esac
+        mount -t vfat -o ro "/dev/$name" /media 2>/dev/null || mount -t exfat -o ro "/dev/$name" /media 2>/dev/null || continue
+        if [ "$(sed -n 's/^build=//p' /media/opencruise-os/manifest 2>/dev/null | tr -d '\r')" = "$WANT" ] && [ -f /media/install.sh ]; then
+            SRC="$name"; return 0
+        fi
+        umount /media
+    done
+    return 1
+}
+echo "Looking for the OpenCruise installer USB stick..."
+i=0
+until find_media; do
+    i=$((i + 1))
+    if [ "$i" -ge 30 ]; then
+        echo "The installer USB stick was not found (build $WANT). Unplug it, plug it in again, or try another USB port."
+        i=0
+    fi
+    sleep 1
+done
+# USB メモリのディスク名(パーティション sdb1 → sdb。パーティションなしで使っていればそのまま)
+SRC_DISK="$SRC"
+[ -e "/sys/class/block/$SRC/partition" ] && SRC_DISK="$(basename "$(readlink -f "/sys/class/block/$SRC/..")")"
+export OPENCRUISE_INSTALLER_BOOT=1 OPENCRUISE_INSTALLER_DISK="$SRC_DISK"
+
+while :; do
+    sh /media/install.sh
+    rc=$?
+    echo
+    if [ "$rc" = 0 ]; then
+        echo "Remove the USB stick, then press Enter to restart."
+        read -r _
+        umount /media 2>/dev/null; sync; reboot -f
+    fi
+    echo "[Enter] try again   [s] shell   [p] power off"
+    printf '> '; read -r a
+    case "$a" in
+        s) echo "Type exit to go back."; sh ;;
+        p) umount /media 2>/dev/null; sync; poweroff -f ;;
+    esac
+done
