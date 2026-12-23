@@ -89,8 +89,8 @@ opencruise_deploy_os_build_id() {
 OPENCRUISE_AB ?= "0"
 IMAGE_INSTALL += "${@'opencruise-ab rauc rauc-service grub-editenv kernel-image' if d.getVar('OPENCRUISE_AB') == '1' else ''}"
 BAD_RECOMMENDATIONS += "rauc-mark-good"
-# 面は 2 GB。それより大きい OS は面に入らないので、ここでビルドを止める(単位は KB)
-IMAGE_ROOTFS_MAXSIZE = "${@'2097152' if d.getVar('OPENCRUISE_AB') == '1' else ''}"
+# 面(OPENCRUISE_SLOT_MB)より大きい OS は入らないので、ここでビルドを止める(単位は KB。中身の 1.3 倍で比べる)
+IMAGE_ROOTFS_MAXSIZE = "${@str(int(d.getVar('OPENCRUISE_SLOT_MB')) * 1024) if d.getVar('OPENCRUISE_AB') == '1' else ''}"
 
 # GRUB の設定(files/wic/opencruise-grub.cfg.in の @CMDLINE@ をカーネルのコマンドラインに置き換えたもの)。
 # wks の bootloader --configfile がこのファイルを読む(wic を作る直前に作る)

@@ -643,6 +643,11 @@ report_failure() {
         tail -n 25 "$f" | sed 's/^/  | /'
     done < <(sed -n 's/.*Logfile of failure stored in: \([^ ]*\).*/\1/p' "$log" | sort -u | head -n 3)
     [ "$n" -gt 0 ] && echo "  失敗した作業のログの写しを $LOGS/failed-*.log に置きました"
+    if grep -q 'exceeds IMAGE_ROOTFS_MAXSIZE' "$log"; then
+        echo "  ---- OS が大きすぎて、ディスクの面(A / B)に入りません"
+        echo "  対処: 入れるものを減らすか、yocto/meta-opencruise/conf/distro/opencruise-os.conf の OPENCRUISE_SLOT_MB を大きくしてください"
+        echo "  (面の大きさを変えると、もう OS を入れた PC は書き込み直しになります)"
+    fi
     # 終了コード 137 / Killed は、ほぼメモリ不足でカーネルにプロセスを止められたもの
     if grep -qE 'exit code 137|FAILED: \[code=137\]|^\| Killed$' "$log"; then
         echo "  ---- メモリ不足でコンパイラが止められたようです(終了コード 137 / Killed)"

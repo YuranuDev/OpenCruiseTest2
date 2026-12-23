@@ -1,7 +1,8 @@
 # OpenCruise の x86 UEFI ディスク(OS の A/B 更新つき):
 #   1 boot     EFI(GRUB と、起動する面の記録 grubenv)。動いている OS では /boot/efi
-#   2 rootfsA  OS の面 A(2 GB。最初はここに OS が入る)
-#   3 rootfsB  OS の面 B(2 GB。最初は空。OS の更新で、動いていない方の面に新しい OS を書く)
+#              (--part-type は「EFI システム パーティション」の印。無いと、内蔵ディスクから起動しない PC がある)
+#   2 rootfsA  OS の面 A(2 GB = conf/distro/opencruise-os.conf の OPENCRUISE_SLOT_MB。最初はここに OS が入る)
+#   3 rootfsB  OS の面 B(A と同じ大きさ。最初は空。OS の更新で、動いていない方の面に新しい OS を書く)
 #   4 data     /home(アプリの設定・ログ・背景画像・アプリの更新・録画などの書き込み領域)
 # 起動は GRUB(待ち時間 0 でメニューは出さない)。どちらの面で起動するかは GRUB が grubenv を見て決める
 # (OPENCRUISE_GRUB_CFG。opencruise-image.bb が files/wic/opencruise-grub.cfg.in から作る)。
@@ -10,9 +11,9 @@
 # (wic が書く fstab は最初の面にしか入らないので使わない)。面はパーティションの名前(rootfsA など)で探す。
 # 車載は電源が急に切れるので、ルートを読み取り専用にして、書き込みを /home だけに絞れるようにしている。
 # wrynose からキックスタートファイルは レイヤーの files/wic/ に置く(以前の wic/ は探されない)。
-part --source bootimg-efi --sourceparams="loader=grub-efi,install-kernel-into-boot-dir=false" --ondisk sda --label boot --part-name boot --active --align 1024 --size 64
-part / --source rootfs --ondisk sda --fstype=ext4 --label rootfsA --part-name rootfsA --align 1024 --fixed-size 2048 --no-fstab-update
-part --ondisk sda --fstype=ext4 --label rootfsB --part-name rootfsB --align 1024 --fixed-size 2048
+part --source bootimg-efi --sourceparams="loader=grub-efi,install-kernel-into-boot-dir=false" --ondisk sda --label boot --part-name boot --part-type C12A7328-F81F-11D2-BA4B-00A0C93EC93B --active --align 1024 --size 64
+part / --source rootfs --ondisk sda --fstype=ext4 --label rootfsA --part-name rootfsA --align 1024 --fixed-size ${OPENCRUISE_SLOT_MB} --no-fstab-update
+part --ondisk sda --fstype=ext4 --label rootfsB --part-name rootfsB --align 1024 --fixed-size ${OPENCRUISE_SLOT_MB}
 part --ondisk sda --fstype=ext4 --label data --part-name data --align 1024 --size 2048
 
 bootloader --ptable gpt --timeout=0 --configfile="${OPENCRUISE_GRUB_CFG}"
