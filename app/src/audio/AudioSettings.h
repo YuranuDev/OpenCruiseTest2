@@ -16,6 +16,10 @@
  * (サウンドカードの PCM ごと。「システム既定」は ALSA の default)になる。PulseAudio / PipeWire を通さず機器を開く(占有する)が、
  * アプリ内の音(マップ・音楽・システム・効果音)は AlsaAudio で混ぜるので、同じ機器を選んでも同時に鳴り、別の機器にも分けられる。
  * 選んだ機器は ALSA の機器名で保存する(audio/<グループ>Alsa、audio/micAlsa)。抜き差しは /proc/asound を見て一覧を読み直す。
+ *
+ * 「システム既定」は、OS 側の opencruise-hwsetup(scripts/hwsetup)が調べたスピーカー・ヘッドホン・マイクがあれば、それを使う(「自動」と出す)。
+ * ALSA の default はカード 0 の 0 番なので、Chromebook(スピーカーが 5 番など)や、HDMI が先に来る PC では、鳴らないことがあるため。
+ * スピーカーとヘッドホンが別々の PCM の機種では、ヘッドホンの差し込みに合わせて出力先を切り替える。
  */
 #pragma once
 
@@ -188,6 +192,17 @@ private:
     QString alsaSelected_[GroupCount];   ///< 選んだ ALSA の機器名。空ならシステム既定(default)
     QString alsaMicSelected_;
     QTimer cardWatch_;                   ///< サウンドカードの抜き差しを見る
+    /** @brief 調べた機器(opencruise-hwsetup の結果): スピーカー・ヘッドホン・マイク。 */
+    static QStringList readHardware();
+    /** @brief 出力先を選んでいないときの機器(調べたスピーカーかヘッドホン。無ければ "default")。 */
+    QString autoOutput() const;
+    /** @brief スピーカーとヘッドホンが別々の PCM か。 */
+    bool splitOutputs() const { return !hwSpeaker_.isEmpty() && !hwHeadphones_.isEmpty() && hwSpeaker_ != hwHeadphones_; }
+    QString hwSpeaker_, hwHeadphones_, hwMic_;   ///< 調べた機器の ALSA の機器名(無ければ空)
+    int autoPlugged_ = -1;                       ///< splitOutputs のときの、ヘッドホンの差し込み
+    QString autoAnnounced_;                      ///< 最後に知らせた autoOutput()
+    /** @brief autoOutput() が変わっていたら、出力先を選んでいないグループに知らせる。 */
+    void announceAutoOutput();
     /** @brief 内蔵の音の出口を今の設定に合わせ、状態を読み直す(ALSA のときだけ)。 */
     void applyRoute();
     int outputRoute_ = 0;

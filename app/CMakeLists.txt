@@ -71,6 +71,7 @@ qt_add_executable(opencruise
     src/system/ShutdownManager.cpp
     src/system/UpdateManager.cpp
     src/system/WifiManager.cpp
+    src/system/HardwareSetup.cpp
     src/androidauto/PhoneStatus.cpp
     src/ui/AlbumArtProvider.cpp
     src/ui/WidgetStore.cpp
@@ -133,6 +134,9 @@ qt_add_qml_module(opencruise
         qml/screens/ReverseCameraView.qml
         qml/screens/GuideShapeControls.qml
         qml/screens/ShutdownScreen.qml
+        qml/screens/SetupScreen.qml
+        qml/settings/HardwareList.qml
+        qml/settings/pages/SettingsPageSetup.qml
         qml/screens/ReverseCameraVideo.qml
         qml/settings/pages/SettingsPageSystem.qml
         qml/settings/pages/SettingsPageUpdate.qml

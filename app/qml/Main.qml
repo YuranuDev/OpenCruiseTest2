@@ -78,9 +78,21 @@ ApplicationWindow {
 
     // 起動音(起動画面が出るタイミングで鳴らす。音量・出力先は設定の「システム」に従う)は上の Component.onCompleted で鳴らす
 
+    // ---- 初期セットアップ(SetupScreen)。初回の起動で出し、済んだら出さない。設定から開き直せる(hardwareSetup.reset) ----
+    property bool setupSuppressed: (bootSkipped || startOnSettings || splashExport) && openSetupStep < 0
+    readonly property bool setupShown: !setupSuppressed && (!hardwareSetup.done || openSetupStep >= 0) && !setupClosed
+    property bool setupClosed: false
+    Connections {
+        target: hardwareSetup
+        function onDoneChanged() {
+            window.setupSuppressed = false
+            window.setupClosed = hardwareSetup.done
+        }
+    }
+
     // 下から出るメニュー(シート)を開閉する。設定画面などを開いているときは、メイン画面へ戻ってから開く
     function toggleMenu() {
-        if (boot.active || splash.noticeShowing || exitConfirmation.opened || shutdownManager.state !== "idle") return
+        if (boot.active || splash.noticeShowing || exitConfirmation.opened || setupShown || shutdownManager.state !== "idle") return
         if (stack.depth > 1) {
             stack.pop(null)
             if (stack.currentItem) stack.currentItem.menuOpen = true
@@ -120,6 +132,8 @@ ApplicationWindow {
                 boot.skip()
             } else if (splash.noticeShowing) {
                 splash.dismissNotice()   // 注意事項の表示中の Esc は「確認してメイン画面へ」
+            } else if (window.setupShown) {
+                if (setupLoader.item) setupLoader.item.go(setupLoader.item.step - 1)   // 初期セットアップでは 1 つ前へ
             } else if (stack.depth === 1 && stack.currentItem && stack.currentItem.menuOpen) {
                 stack.currentItem.menuOpen = false
             } else if (window.immersive && stack.currentItem) {
@@ -597,6 +611,19 @@ ApplicationWindow {
             opacity: splash.canClose ? 0 : 1
             visible: opacity > 0
             Behavior on opacity { NumberAnimation { duration: 400; easing.type: Easing.InOutQuad } }
+        }
+
+        // 初期セットアップ(初回だけ)。起動画面(z 50)の下に作っておき、起動画面が消えると見える。バックカメラ・終了の画面はこれより手前に出る
+        Loader {
+            id: setupLoader
+            z: 40
+            anchors.fill: parent
+            anchors.leftMargin: rotor.leftSpace
+            anchors.rightMargin: rotor.rightSpace
+            active: window.setupShown || opacity > 0
+            opacity: window.setupShown ? 1 : 0
+            Behavior on opacity { NumberAnimation { duration: 250; easing.type: Easing.InOutQuad } }
+            sourceComponent: SetupScreen { step: Math.max(0, openSetupStep) }
         }
 
         // バックカメラの映像(バック信号が入ったら、各画面・通知・起動画面より手前に全面で出す。明るさの幕よりは奥)

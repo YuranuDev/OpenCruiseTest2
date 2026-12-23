@@ -1,0 +1,9 @@
+# サウンドカードが現れるたびに udev(92-opencruise-hwsetup.rules)から動く。%i はカードの番号
+[Unit]
+Description=OpenCruise audio setup for sound card %i
+After=opencruise-hwsetup.service
+
+[Service]
+Type=oneshot
+TimeoutStartSec=30
+ExecStart=/usr/libexec/opencruise-hwsetup audio %i

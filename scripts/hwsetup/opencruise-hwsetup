@@ -1,0 +1,321 @@
+#!/bin/sh
+# OpenCruise: この PC(とくに Chromebook)に合わせて、音のドライバーと音の経路を設定する。
+#
+#   opencruise-hwsetup boot         起動のたび、音のドライバーが読まれる前に: 機種を調べ、使うドライバーを決める
+#                                   (/run/modprobe.d に書くだけなので、再起動は要らない。OS の更新や別の PC への載せ替えの後も合う)
+#   opencruise-hwsetup audio <番号>  サウンドカードが現れたとき(udev から): 音の経路(UCM)を設定し、スピーカーなどの番号を調べる
+#   opencruise-hwsetup report       結果と、画面・Wi-Fi などの認識の状態を /run/opencruise-hw/status に書く(アプリが読む)
+#   opencruise-hwsetup detect       調べた機種を表示するだけ(何も変えない)
+#
+# 手で変えるとき: /etc/opencruise/hwsetup.conf(シェルの変数。例は下)
+#   DSP_DRIVER=sof         Intel の音声のドライバーを決め打ちにする(sst / sof / avs / legacy / auto)
+#   AVS_MAX98357A=allow    Skylake 世代の Chromebook で、MAX98357A のスピーカーを使う(音量を抑える仕組みが無く、
+#                          大きな音でスピーカーが壊れるおそれがあるので、既定では使わない)
+#
+# 機種と設定の対応は chromebook-linux-audio(https://github.com/WeirdTreeThing/chromebook-linux-audio)による。
+# busybox の sh でも動くように書く。ログは英語で標準出力へ(journal に入る)。
+# SYSFS_PATH などの変数は、別のフォルダを本物の代わりに見せて試すためのもの。
+
+SYSFS=${SYSFS_PATH:-/sys}
+PROC=${OC_PROC:-/proc}
+FW=${OC_FIRMWARE:-/lib/firmware}
+RUN=${OC_RUN:-/run/opencruise-hw}
+MODPROBE=${OC_MODPROBE:-/run/modprobe.d}
+DATA=${OC_HWDATA:-/usr/share/opencruise/hwsetup}
+UCM_BASE=${OC_UCM_BASE:-/usr/share/alsa/ucm2}
+CONF=${OC_CONF:-/etc/opencruise/hwsetup.conf}
+umask 022
+
+log() { echo "hwsetup: $*"; }
+rd() { cat "$1" 2>/dev/null; }
+lower() { tr '[:upper:]' '[:lower:]'; }
+have_fw() { for x in "$FW/$1" "$FW/$1.xz" "$FW/$1.zst" "$FW/updates/$1"; do [ -e "$x" ] && return 0; done; return 1; }
+
+DSP_DRIVER=""; AVS_MAX98357A=""
+# shellcheck disable=SC1090
+[ -r "$CONF" ] && . "$CONF"
+
+# ---------------------------------------------------------------- 機種
+VENDOR="$(rd "$SYSFS/class/dmi/id/sys_vendor")"
+PRODUCT="$(rd "$SYSFS/class/dmi/id/product_name")"
+FAMILY="$(rd "$SYSFS/class/dmi/id/product_family")"
+v="$(echo "$VENDOR" | lower)"; p="$(echo "$PRODUCT" | lower)"; f="$(echo "$FAMILY" | lower)"
+
+# Chromebook か: メーカーが Google(MrChromebox の UEFI もこうなる)、または ChromeOS の EC(GOOG0004)がある
+CHROMEBOOK=no
+case "$v" in google) CHROMEBOOK=yes ;; esac
+case "$f" in google_*|intel_strago) CHROMEBOOK=yes ;; esac
+[ -d "$SYSFS/bus/acpi/devices/GOOG0004:00" ] && CHROMEBOOK=yes
+
+PLATFORM=""; PLATFORM_NAME=""
+plat() { PLATFORM="$1"; PLATFORM_NAME="$2"; }
+if [ "$CHROMEBOOK" = yes ]; then
+    case "$f" in
+        intel_strago) plat bsw "Intel Braswell" ;;
+        google_glados) plat skl "Intel Skylake" ;;
+        google_coral|google_reef) plat apl "Intel Apollo Lake" ;;
+        google_atlas|google_poppy|google_nami|google_nautilus|google_nocturne|google_rammus|google_soraka|google_eve|google_fizz|google_kalista|google_endeavour)
+            plat kbl "Intel Kaby Lake" ;;
+        google_octopus) plat glk "Intel Gemini Lake" ;;
+        google_hatch|google_puff) plat cml "Intel Comet Lake" ;;
+        google_dedede) plat jsl "Intel Jasper Lake" ;;
+        google_volteer) plat tgl "Intel Tiger Lake" ;;
+        google_brya|google_brask|google_brox) plat adl "Intel Alder Lake / Raptor Lake" ;;
+        google_nissa|google_trulo) plat adl "Intel Alder Lake-N / Twin Lake" ;;
+        google_rex) plat mtl "Intel Meteor Lake" ;;
+        google_kahlee|google_zork|google_guybrush|google_skyrim) plat amd "AMD" ;;
+    esac
+    if [ -z "$PLATFORM" ]; then   # product_family が空の機種
+        case "$p" in cyan) plat bsw "Intel Braswell" ;; samus|buddy) plat bdw "Intel Broadwell" ;; esac
+        case "$(rd "$SYSFS/bus/pci/devices/0000:00:00.0/device")" in
+            0x0f00) plat byt "Intel Bay Trail" ;;
+            0x4e22|0x4e12|0x4e26) plat jsl "Intel Jasper Lake" ;;
+        esac
+    fi
+fi
+
+# 音声のチップ(ACPI の名前から)
+CODECS=""
+while read -r id name; do
+    [ -d "$SYSFS/bus/acpi/devices/$id:00" ] && CODECS="$CODECS $name"
+done <<'T'
+MX98357A max98357a
+MX98360A max98360a
+MX98373 max98373
+MX98927 max98927
+MX98390 max98390
+10EC1011 rt1011
+10EC1015 rt1015
+RTL1015 rt1015p
+10EC1019 rt1019
+RTL1019 rt1019p
+103C8C08 cs35l53
+10EC5682 rt5682
+RTL5682 rt5682s
+10EC5663 rt5663
+10134242 cs42l42
+DLGS7219 da7219
+10508825 nau8825
+193C9890 max98090
+10EC5650 rt5650
+RT5677CE rt5677
+10EC5514 rt5514
+GOOG0013 cros-ec-codec
+T
+CODECS="${CODECS# }"
+
+# ---------------------------------------------------------------- 使うドライバー
+DRIVER=auto; SPK_BLOCKED=""; OPTIONS=""
+opt() { OPTIONS="$OPTIONS$1
+"; }
+choose_driver() {
+    case "$PLATFORM" in
+        byt|bsw|bdw)
+            # 古い世代: SST(元からあるドライバー)を優先。そのファームウェアが無い OS では SOF
+            fwfile=intel/fw_sst_0f28.bin
+            [ "$PLATFORM" = bsw ] && fwfile=intel/fw_sst_22a8.bin
+            [ "$PLATFORM" = bdw ] && fwfile=intel/IntcSST2.bin
+            if have_fw "$fwfile"; then DRIVER=sst; else DRIVER=sof; fi ;;
+        skl|kbl|apl) DRIVER=avs ;;
+        glk|cml|tgl|jsl|adl)
+            # カーネルは、メーカーが Google なら自分で SOF を選ぶ。違う名前の機種だけ決め打ちにする
+            [ "$v" = google ] || DRIVER=sof ;;
+        mtl) DRIVER=sof ;;
+    esac
+    [ -n "$DSP_DRIVER" ] && DRIVER="$DSP_DRIVER"
+    case "$DRIVER" in
+        legacy) opt "options snd-intel-dspcfg dsp_driver=1" ;;
+        sst) opt "options snd-intel-dspcfg dsp_driver=2" ;;
+        sof) opt "options snd-intel-dspcfg dsp_driver=3" ;;
+        avs) opt "options snd-intel-dspcfg dsp_driver=4"
+             opt "options snd-soc-avs ignore_fw_version=1 obsolete_card_names=1" ;;
+        auto) ;;
+        *) log "ignoring unknown DSP_DRIVER=$DRIVER"; DRIVER=auto ;;
+    esac
+    case "$DRIVER $PLATFORM" in "sof byt"|"sof bsw"|"sof bdw") opt "options snd_sof sof_debug=1" ;; esac
+    if [ "$DRIVER" = avs ] && [ "$AVS_MAX98357A" != allow ]; then
+        case " $CODECS " in *" max98357a "*) SPK_BLOCKED=max98357a; opt "blacklist snd-soc-avs-max98357a" ;; esac
+    fi
+    # 内蔵マイクの数を自動で調べられない機種がある(ChromeOS と同じく 4 に決める)。モジュールの名前はカーネルの版で違う
+    [ "$PLATFORM" = adl ] && { opt "options snd_sof_intel_hda_generic dmic_num=4"; opt "options snd_sof_intel_hda_common dmic_num=4"; }
+    return 0
+}
+choose_driver
+
+do_boot() {
+    log "machine: vendor='$VENDOR' product='$PRODUCT' family='$FAMILY' chromebook=$CHROMEBOOK platform=${PLATFORM:-unknown}"
+    log "audio chips: ${CODECS:-none listed in ACPI}; driver: $DRIVER${SPK_BLOCKED:+ (speaker amp $SPK_BLOCKED disabled for safety)}"
+    mkdir -p "$RUN/cards" "$MODPROBE"
+    if [ -n "$OPTIONS" ]; then
+        { echo "# written by opencruise-hwsetup at every boot"; printf '%s' "$OPTIONS"; } > "$MODPROBE/opencruise-hw.conf"
+    else
+        rm -f "$MODPROBE/opencruise-hw.conf"
+    fi
+    # Chromebook の経路の設定(UCM)は、OS の標準のものに足して /run に作る(OS のファイルは書き換えない)
+    if [ "$CHROMEBOOK" = yes ] && [ -d "$DATA/ucm2" ] && [ -d "$UCM_BASE" ]; then
+        rm -rf "$RUN/ucm2"; mkdir -p "$RUN/ucm2"
+        if cp -r "$UCM_BASE/." "$RUN/ucm2/" && cp -r "$DATA/ucm2/." "$RUN/ucm2/"; then log "Chromebook UCM profiles are ready"
+        else log "could not prepare the UCM profiles"; rm -rf "$RUN/ucm2"; fi
+    fi
+}
+
+# ---------------------------------------------------------------- サウンドカード
+card_line() { sed -n "s/^ *$1 \[\([^]]*[^] ]\) *\]: \(.*\)\$/\1|\2/p" "$PROC/asound/cards" 2>/dev/null | head -n 1; }   # 名前|ドライバー - 表示名
+pcm_ok() { [ -d "$PROC/asound/card$1/pcm$2$3" ]; }   # カード 番号 p|c
+do_audio() {
+    N="$1"
+    line="$(card_line "$N")"
+    [ -n "$line" ] || { log "card $N is gone"; return 0; }
+    id="${line%%|*}"; rest="${line#*|}"; drv="${rest%% - *}"; name="${rest#* - }"
+    spk=""; hp=""; mic=""; hsmic=""; kind=other; ucm=""
+    case "$drv" in
+        USB-Audio)
+            kind=usb
+            for d in "$PROC/asound/card$N"/pcm*p; do [ -d "$d" ] && { x="${d##*/pcm}"; spk="${x%p}"; hp="$spk"; break; }; done
+            for d in "$PROC/asound/card$N"/pcm*c; do [ -d "$d" ] && { x="${d##*/pcm}"; mic="${x%c}"; break; }; done ;;
+        HDA-Intel)
+            # ふつうのノート PC・デスクトップ: スピーカーとヘッドホンは同じ番号。HDMI だけのカードもある
+            kind=hda
+            for d in "$PROC/asound/card$N"/pcm*p; do
+                grep -q '^id:.*Analog' "$d/info" 2>/dev/null && { x="${d##*/pcm}"; spk="${x%p}"; hp="$spk"; break; }
+            done
+            for d in "$PROC/asound/card$N"/pcm*c; do
+                grep -q '^id:.*Analog' "$d/info" 2>/dev/null && { x="${d##*/pcm}"; mic="${x%c}"; break; }
+            done ;;
+        Loopback|Dummy) kind=virtual ;;
+        *) kind=soc; setup_ucm ;;
+    esac
+    mkdir -p "$RUN/cards"
+    { echo "id=$id"; echo "driver=$drv"; echo "name=$name"; echo "kind=$kind"; echo "ucm=$ucm"
+      echo "speaker=$spk"; echo "headphones=$hp"; echo "mic=$mic"; echo "headset_mic=$hsmic"; } > "$RUN/cards/.$N.$$"
+    mv "$RUN/cards/.$N.$$" "$RUN/cards/$N"
+    log "card $N '$name' ($drv): kind=$kind ucm=${ucm:--} speaker=${spk:--} headphones=${hp:--} mic=${mic:--}"
+}
+# SOF / AVS / SST のカード: コーデックの中の経路が切れたままだと音が出ないので、UCM の手順で有効にする
+setup_ucm() {
+    command -v alsaucm >/dev/null 2>&1 || { ucm=notool; return; }
+    [ -d "$RUN/ucm2" ] && { ALSA_CONFIG_UCM2="$RUN/ucm2"; export ALSA_CONFIG_UCM2; }
+    u() { alsaucm -c "hw:$N" "$@" 2>/dev/null; }
+    list="$(u list _devices/HiFi | sed -n 's/^ *[0-9]*: //p')"
+    if [ -z "$list" ] && [ -d "$RUN/ucm2" ] && [ -d "$RUN/ucm2/conf.d/$drv" ]; then
+        # Ubuntu 24.04 などの古い alsa-lib は、Chromebook 用の設定の書式(Syntax 7)を読めない。使っている機能は 6 でもほぼ同じなので下げて試す
+        log "card $N: retrying the UCM profile with the older syntax"
+        # shellcheck disable=SC2038
+        (cd "$DATA/ucm2" && find . -name '*.conf') | (cd "$RUN/ucm2" && xargs sed -i 's/^Syntax 7/Syntax 6/')
+        list="$(u list _devices/HiFi | sed -n 's/^ *[0-9]*: //p')"
+    fi
+    [ -n "$list" ] || { ucm=missing; return; }
+    u set _fboot '' ; u set _boot '' || log "card $N: the UCM boot sequence reported an error"
+    ucm=ok
+    # 1 つでも失敗したら、残りは続けたうえで partial にする
+    while IFS= read -r dev; do
+        [ "$dev" = LineOut ] && continue
+        u set _verb HiFi set _enadev "$dev" || { log "card $N: could not enable '$dev'"; ucm=partial; }
+        case "$dev" in
+            Speaker*) [ -z "$spk" ] && spk="$(ucm_pcm PlaybackPCM "$dev" p)" ;;
+            Headphone*) [ -z "$hp" ] && hp="$(ucm_pcm PlaybackPCM "$dev" p)" ;;
+            Headset*) [ -z "$hsmic" ] && hsmic="$(ucm_pcm CapturePCM "$dev" c)" ;;
+            Mic*|"Internal Mic"*) [ -z "$mic" ] && mic="$(ucm_pcm CapturePCM "$dev" c)" ;;
+        esac
+    done <<L
+$list
+L
+    if [ -z "$mic" ]; then   # UCM から番号が分からなければ、名前が DMIC(内蔵のデジタルマイク)のもの
+        for d in "$PROC/asound/card$N"/pcm*c; do
+            grep -q '^id:.*DMIC' "$d/info" 2>/dev/null && { x="${d##*/pcm}"; mic="${x%c}"; break; }
+        done
+    fi
+}
+ucm_pcm() {   # UCM の値から PCM の番号(最初の「,」の次)を取り、本当にあるものだけ返す。例: hw:0,5 / _ucm0001.dmic_stereo_in:sofrt5682,1,0,1
+    x="$(u getval "$1/$2/HiFi" | sed -n 's/^[^,]*,\(DEV=\)\{0,1\}\([0-9][0-9]*\).*/\2/p')"
+    [ -n "$x" ] && pcm_ok "$N" "$x" "$3" && echo "$x"
+}
+
+# ---------------------------------------------------------------- 結果
+kv() { [ -r "$RUN/cards/$1" ] && sed -n "s/^$2=//p" "$RUN/cards/$1" | head -n 1; }
+driver_of() { d="$(readlink "$1/driver" 2>/dev/null)"; echo "${d##*/}"; }
+do_report() {
+    mkdir -p "$RUN"; out="$RUN/.status.$$"; klog="$RUN/.klog.$$"
+    dmesg 2>/dev/null > "$klog"
+    {
+        echo "version=1"
+        echo "vendor=$VENDOR"; echo "product=$PRODUCT"; echo "family=$FAMILY"; echo "chromebook=$CHROMEBOOK"
+        echo "platform=$PLATFORM"; echo "platform_name=$PLATFORM_NAME"; echo "driver=$DRIVER"; echo "codecs=$CODECS"
+        echo "speaker_blocked=$SPK_BLOCKED"
+
+        # 音: 使うカードを選ぶ(内蔵のスピーカー・ヘッドホン → USB)。AVS は音声のチップごとにカードが分かれるので、役割ごとに選ぶ
+        spkc=""; hpc=""; micc=""; cards=0; bad=""
+        for kind in soc hda usb; do
+            for c in "$RUN"/cards/[0-9]*; do
+                [ -r "$c" ] || continue
+                n="${c##*/}"; [ "$(kv "$n" kind)" = "$kind" ] || continue
+                line="$(card_line "$n")"; [ "${line%%|*}" = "$(kv "$n" id)" ] || continue   # 抜かれたカード
+                cards=$((cards + 1))
+                case "$(kv "$n" ucm)" in ""|ok) ;; *) [ "$kind" = soc ] && bad="$bad $(kv "$n" driver):$(kv "$n" ucm)" ;; esac
+                [ -z "$spkc" ] && [ -n "$(kv "$n" speaker)" ] && spkc="$n"
+                [ -z "$hpc" ] && [ -n "$(kv "$n" headphones)" ] && hpc="$n"
+                [ -z "$micc" ] && [ -n "$(kv "$n" mic)" ] && micc="$n"
+            done
+        done
+        [ -n "$spkc" ] && echo "speaker=plughw:CARD=$(kv "$spkc" id),DEV=$(kv "$spkc" speaker)"
+        [ -n "$hpc" ] && echo "headphones=plughw:CARD=$(kv "$hpc" id),DEV=$(kv "$hpc" headphones)"
+        [ -n "$micc" ] && echo "mic=plughw:CARD=$(kv "$micc" id),DEV=$(kv "$micc" mic)"
+        echo "audio_cards=$(sed -n 's/^ *[0-9]* \[[^]]*\]: .* - \(.*\)$/\1/p' "$PROC/asound/cards" 2>/dev/null | tr '\n' ';' | sed 's/;$//')"
+        [ -n "$bad" ] && echo "ucm_problem=${bad# }"
+        if [ -n "$spkc$hpc" ]; then audio=ok; elif [ "$cards" -gt 0 ] || [ -s "$PROC/asound/pcm" ]; then audio=noanalog; else audio=none; fi
+        echo "audio=$audio"
+        grep -q 'module: ROM, state: CSE_IPC_RESET_PHASE_1, waiting for: CSE_CSR' "$klog" && echo "me_disabled=yes"
+        # 音声の機器に、カーネルのドライバーが付いているか
+        for d in "$SYSFS"/bus/pci/devices/*; do
+            case "$(rd "$d/class")" in 0x0401*|0x0403*|0x0480*) ;; *) continue ;; esac
+            echo "audio_pci=$(rd "$d/vendor"):$(rd "$d/device") $(driver_of "$d")"
+        done
+
+        # 画面・Wi-Fi・Bluetooth・カメラ・タッチパネル: <項目>=ok|nodriver|none と、名前
+        r=none; t=""
+        for d in "$SYSFS"/class/drm/card*-*; do [ "$(rd "$d/status")" = connected ] && { r=ok; x="${d##*/}"; t="$t ${x#card*-}"; }; done
+        echo "display=$r${t}"
+        r=none; t=""
+        for d in "$SYSFS"/class/net/*; do [ -d "$d/wireless" ] || [ -e "$d/phy80211" ] || continue; r=ok; t=" ${d##*/} ($(driver_of "$d/device"))"; done
+        if [ "$r" = none ]; then
+            for d in "$SYSFS"/bus/pci/devices/*; do
+                case "$(rd "$d/class")" in 0x0280*) r=nodriver; t=" $(rd "$d/vendor"):$(rd "$d/device") $(driver_of "$d")" ;; esac
+            done
+        fi
+        echo "wifi=$r$t"; wifi=$r
+        r=none; for d in "$SYSFS"/class/bluetooth/hci[0-9]*; do [ -e "$d" ] && r=ok; done; echo "bluetooth=$r"
+        r=none; t=""
+        for d in "$SYSFS"/class/video4linux/video*; do
+            [ "$(rd "$d/index")" = 0 ] || continue
+            r=ok; t="$t $(rd "$d/name");"
+        done
+        echo "camera=$r${t%;}"
+        r=none; t=""
+        for d in "$SYSFS"/class/input/input[0-9]*; do   # INPUT_PROP_DIRECT(画面を直接触る機器)
+            x="$(rd "$d/properties")"; x="${x##* }"; [ -n "$x" ] || continue
+            [ $(( 0x$x & 2 )) -ne 0 ] && { r=ok; t="$t $(rd "$d/name");"; }
+        done
+        echo "touch=$r${t%;}"
+        r=none; for d in "$SYSFS"/class/backlight/*; do [ -e "$d/brightness" ] && r="ok ${d##*/}"; done; echo "backlight=$r"
+
+        # 読めなかったファームウェア。別の版を順に試すドライバーもあるので、動いている機器の分は除く
+        sed -n 's/.*Direct firmware load for \([^ ]*\) failed.*/\1/p' "$klog" | sort -u | while read -r w; do
+            case "$w" in
+                regulatory.db*|*.ldc|*-topology.bin|*.pnvm|*.dbg|iwl-debug-yoyo*) continue ;;
+                iwlwifi*|rtw*|ath1*|rtl_nic*|mediatek/*) [ "$wifi" = ok ] && continue ;;
+                intel/*) [ "$audio" = ok ] && continue ;;
+                i915/*|xe/*) ls "$SYSFS"/class/drm/card*-* >/dev/null 2>&1 && continue ;;
+            esac
+            echo "missing_firmware=$w"
+        done
+    } > "$out"
+    rm -f "$klog"; mv "$out" "$RUN/status"
+}
+
+case "${1:-}" in
+    boot) do_boot ;;
+    audio) [ -n "${2:-}" ] || exit 2; do_audio "$2"; do_report ;;
+    report) do_report; log "report written to $RUN/status" ;;
+    detect) echo "vendor=$VENDOR product=$PRODUCT family=$FAMILY chromebook=$CHROMEBOOK platform=${PLATFORM:--} driver=$DRIVER codecs=${CODECS:--}"; printf '%s' "$OPTIONS" ;;
+    *) sed -n '2,18p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+esac

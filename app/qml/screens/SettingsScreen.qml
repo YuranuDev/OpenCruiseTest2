@@ -6,7 +6,7 @@
 //   音:         音量・出力先 / 効果音 / マイク
 //   車両:       車両データ / 警告・注意 / バックカメラ
 //   スマホ連携: Android Auto / スマホ通知
-//   システム:   電源 / 描画 / システムの状態 / 情報
+//   システム:   アップデート / ネットワーク / 初期セットアップ / 電源 / 描画 / システムの状態 / 情報
 // よく触るもの(画面・音量)を上に、めったに触らないもの(描画・情報)を下にする。
 //
 // ■ ジャンルを足す
@@ -65,6 +65,7 @@ Rectangle {
         SettingsCategory { group: "phone";   icon: "notifications"; title: "スマホ通知";     description: "通知のポップアップ";                     page: SettingsPageNotifications {} },
         SettingsCategory { group: "system";  icon: "system_update"; title: "アップデート";   description: "USB メモリ・ネットからアプリを更新・前の版に戻す"; page: SettingsPageUpdate {} },
         SettingsCategory { group: "system";  icon: "wifi";          title: "ネットワーク";   description: "Wi-Fi の接続";                           page: SettingsPageNetwork {} },
+        SettingsCategory { group: "system";  icon: "checklist";     title: "初期セットアップ"; description: "この PC の機種・音や Wi-Fi などの認識"; page: SettingsPageSetup {} },
         SettingsCategory { group: "system";  icon: "power_settings_new"; title: "電源";      description: "電源モード・ACC OFF での終了";           page: SettingsPagePower {} },
         SettingsCategory { group: "system";  icon: "memory";        title: "描画";           description: "描画方式・垂直同期・フレームレート";     page: SettingsPageRendering {} },
         SettingsCategory { group: "system";  icon: "monitor_heart"; title: "システムの状態"; description: "CPU・GPU・メモリ";                       page: SettingsPageSystem {} },

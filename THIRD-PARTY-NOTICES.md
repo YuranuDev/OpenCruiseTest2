@@ -16,6 +16,8 @@ OpenCruise 自体のライセンスは、リポジトリ直下の [LICENSE](LICE
 | Material Icons | `app/resources/fonts/`(`LICENSE-MaterialIcons.txt`) | Apache-2.0 | Google |
 | Material Design Icons | `app/resources/fonts/`(`LICENSE-MaterialDesignIcons.txt`) | Apache-2.0 | Pictogrammers |
 | 効果音 | `app/resources/sounds/` | CC BY 4.0 | OtoLogic (https://otologic.jp)。`caution/Caution.wav` はこのプロジェクトで合成した音 |
+| Chromebook の音の経路の設定(alsa-ucm-conf-cros) | `scripts/hwsetup/ucm2/` | BSD-3-Clause(`scripts/hwsetup/LICENSE`) | ALSA プロジェクト / WeirdTreeThing (https://github.com/WeirdTreeThing/alsa-ucm-conf-cros) |
+| Chromebook の音声 DSP のトポロジ(chromebook-linux-audio) | `scripts/hwsetup/firmware/` | BSD-3-Clause(同上) | WeirdTreeThing (https://github.com/WeirdTreeThing/chromebook-linux-audio)。`opencruise-hwsetup` の機種と設定の対応も、これによる |
 | 読み上げ音声 | `app/resources/sounds/start/` | 生成に使ったモデル(コハク)のライセンス ACML 1.0 に従う | AivisSpeech (https://aivis-project.com) で作成 |
 
 フォントと音の詳しい出典は `app/resources/fonts/README-FONTS.md` と `app/resources/sounds/CREDITS.md` にあります。

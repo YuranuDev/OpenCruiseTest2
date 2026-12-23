@@ -1,0 +1,2 @@
+# OpenCruise: サウンドカードが現れたら、音の経路(UCM)を設定する。90-alsa-restore.rules(音量などを戻す)より後に動かす
+ACTION=="add", SUBSYSTEM=="sound", KERNEL=="controlC*", TAG+="systemd", ENV{SYSTEMD_WANTS}+="opencruise-hwsetup-audio@%n.service"

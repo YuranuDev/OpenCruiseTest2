@@ -56,7 +56,7 @@ fi
 find "$root/build" -type f \( -name opencruise -o -name '*.so.*' \) -exec strip --strip-unneeded {} +
 tar -C "$REPO" --exclude=__pycache__ --exclude=scripts/installer -cf - scripts | tar -C "$root" -xf -
 # Windows の git で取り出したリポジトリ(改行が CRLF)から作っても動くよう、改行を LF にそろえる
-find "$root/scripts" -type f -exec sed -i 's/\r$//' {} +
+find "$root/scripts" -type f ! -name '*.tplg' -exec sed -i 's/\r$//' {} +
 find "$root/scripts" -name '*.sh' -exec chmod 755 {} +
 for f in LICENSE THIRD-PARTY-NOTICES.md; do [ -f "$REPO/$f" ] && cp "$REPO/$f" "$root/"; done
 touch "$root/PREBUILT"   # ビルド済みの印(scripts/install.sh が「パッケージ」「ビルド」を出さない)
@@ -80,7 +80,7 @@ qml6-module-qtquick-window qml6-module-qtquick-templates qml6-module-qtquick-sha
 qml6-module-qtqml qml6-module-qtqml-workerscript qml6-module-qtmultimedia qml6-module-qt5compat-graphicaleffects
 gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-plugins-bad gstreamer1.0-alsa
 libgl1-mesa-dri libegl1 libgles2
-fonts-noto-cjk alsa-utils v4l-utils pciutils usbutils power-profiles-daemon libinput-tools polkitd pkexec udev whiptail
+fonts-noto-cjk alsa-utils alsa-ucm-conf firmware-sof-signed v4l-utils pciutils usbutils power-profiles-daemon libinput-tools polkitd pkexec udev whiptail
 sudo python3 plymouth plymouth-themes initramfs-tools"
 pkgs=""
 for p in $linked $extra; do

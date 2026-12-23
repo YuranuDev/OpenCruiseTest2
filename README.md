@@ -80,7 +80,7 @@ sudo scripts/install.sh --uninstall   # このインストーラーが入れた�
 | **権限** | グループ (video/render/input/audio/plugdev/dialout)、電源を切る・再起動・電源モードをパスワードなしで (polkit)、バックライトへの書き込み (udev)、蓋を閉じても・放っておいてもスリープしない (logind) |
 | **Android Auto** | スマホを USB で開ける権限 (udev)。主なメーカーだけ / すべての USB 機器。無いと aasdk は黙って無視し「待機中」のまま |
 | **タッチパネル** | 向きの補正（回転・反転。libinput の補正を udev で入れる）と、触って試す |
-| **音** | audio グループ、PipeWire / PulseAudio を止める (ALSA を直接使うため)、音を出して試す |
+| **音** | 機種(Chromebook など)に合わせた音のドライバー・経路の設定(`scripts/hwsetup`)、audio グループ、PipeWire / PulseAudio を止める (ALSA を直接使うため)、音を出して試す |
 | **起動画面** | `scripts/bootsplash/install.sh`（自動起動・メッセージを隠す・起動中の明るさを選べる） |
 | **CF-MX5** | AC を挿したら起動する (`scripts/cf-mx5/install-afterg3.sh`。CF-MX5 のときだけ出る) |
 

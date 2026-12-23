@@ -17,7 +17,8 @@
 #                   バックライトの明るさの書き込み、蓋を閉じても・放っておいてもスリープしない
 #   Android Auto    スマホの USB を開ける権限(udev)
 #   タッチパネル    タッチパネルの向きの補正(udev。libinput の補正)と、触って試す
-#   音              ALSA へ直接出す準備(PipeWire / PulseAudio を止める)と、音を出して試す
+#   音              機種(Chromebook など)に合った音のドライバー・経路の設定(scripts/hwsetup)と、
+#                   ALSA へ直接出す準備(PipeWire / PulseAudio を止める)、音を出して試す
 #   起動画面        起動画面(Plymouth)と自動起動(scripts/bootsplash/install.sh を呼ぶ)
 #   CF-MX5          AC を挿したら起動する(scripts/cf-mx5/install-afterg3.sh を呼ぶ。CF-MX5 のときだけ出す)
 #
@@ -202,7 +203,7 @@ qml6-module-qtquick-effects qml6-module-qt5compat-graphicaleffects qml6-module-q
 libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev
 libopenh264-dev libdrm-dev libasound2-dev
 libboost-system-dev libboost-log-dev libprotobuf-dev protobuf-compiler libusb-1.0-0-dev libssl-dev"
-PKGS_RUN="gstreamer1.0-plugins-good gstreamer1.0-plugins-bad fonts-noto-cjk alsa-utils v4l-utils pciutils power-profiles-daemon libinput-tools
+PKGS_RUN="gstreamer1.0-plugins-good gstreamer1.0-plugins-bad fonts-noto-cjk alsa-utils alsa-ucm-conf firmware-sof-signed v4l-utils pciutils power-profiles-daemon libinput-tools
 polkitd pkexec udev whiptail"
 
 do_packages() {
@@ -264,6 +265,12 @@ do_polkit() {
             echo "    var allowed = [$(for a in $POWER_ACTIONS; do printf '\n        "%s",' "$a"; done | sed '$ s/,$//')"
             echo "    ];"
             echo "    return allowed.indexOf(action.id) >= 0 ? polkit.Result.YES : polkit.Result.NOT_HANDLED;"
+            echo "});"
+            echo "// 機器の認識の状態を調べ直す(初期セットアップの「調べる」)"
+            echo "polkit.addRule(function (action, subject) {"
+            echo "    if (subject.user === \"$RUN_USER\" && action.id === \"org.freedesktop.systemd1.manage-units\""
+            echo "        && action.lookup(\"unit\") === \"opencruise-hwsetup-report.service\" && action.lookup(\"verb\") === \"start\") return polkit.Result.YES;"
+            echo "    return polkit.Result.NOT_HANDLED;"
             echo "});"
         } > "$POLKIT_RULE"
         chmod 0644 "$POLKIT_RULE"
@@ -395,6 +402,14 @@ touch_test() {   # 触って試す(10 秒)。画面に座標を出す
 # ============================================================================ 入れる: 音
 do_audio() {
     step "音"
+    if [ "$ANS_AUDIO_HW" = yes ]; then
+        if sh "$REPO/scripts/hwsetup/install.sh"; then
+            state_set hwsetup yes
+            ok "この PC に合わせた音の設定を入れました(毎回の起動で自動。再起動から効きます)"
+        else
+            ng "この PC に合わせた音の設定を入れられませんでした(上のエラーを確認)"
+        fi
+    fi
     id -nG "$RUN_USER" | tr ' ' '\n' | grep -qx audio || { usermod -aG audio "$RUN_USER"; state_set groups_added "$(echo "$(state_get groups_added) audio" | xargs -n1 | sort -u | xargs)"; }
     if [ "$ANS_AUDIO_STOP" = yes ]; then
         # すべてのユーザーのサービスとして止める(アプリが ALSA の機器を直接使えるように)
@@ -509,6 +524,8 @@ do_check() {
         [ "$(systemctl --global is-enabled "$u" 2>/dev/null)" = masked ] || playing="$playing ${u%.service}"
     done
     [ -z "$playing" ] && ok "PipeWire / PulseAudio は止まっています(ALSA を直接使えます)" || ng "止めていません:$playing(機器を先に使ってしまい、アプリが ALSA の機器を使えないことがあります)"
+    if [ -f /etc/opencruise/hwsetup.files ]; then ok "機種に合わせた音の設定: 入っています($(/usr/libexec/opencruise-hwsetup detect 2>/dev/null | head -n 1))"
+    else info "機種に合わせた音の設定: 入っていません(Chromebook では「音」の手順で入れてください)"; fi
     step "アプリ"
     [ -x "$APP" ] && ok "アプリ: $APP" || ng "アプリがビルドされていません: $APP"
     if systemctl is-enabled opencruise.service >/dev/null 2>&1; then ok "自動起動: 有効(今: $(systemctl is-active opencruise.service 2>/dev/null))"
@@ -526,6 +543,7 @@ do_uninstall() {
     [ -f "$RULE_BACKLIGHT" ] && items+=(backlight "バックライトの書き込みの規則" on)
     { [ -f "$POLKIT_RULE" ] || [ -f "$POLKIT_PKLA" ]; } && items+=(polkit "電源の操作の許可(polkit)" on)
     [ -f "$LOGIND_CONF" ] && items+=(nosleep "スリープしない設定" on)
+    [ -f /etc/opencruise/hwsetup.files ] && items+=(hwsetup "機種に合わせた音の設定(ドライバー・経路)" on)
     [ -n "$(state_get audio_masked)" ] && items+=(audio "止めた PipeWire / PulseAudio を戻す" on)
     { [ -f /etc/systemd/system/opencruise.service ] || [ -d /usr/share/plymouth/themes/opencruise ]; } && items+=(boot "起動画面と自動起動" on)
     [ -f /etc/systemd/system/afterg3.service ] && items+=(cfmx5 "CF-MX5: AC を挿したら起動する" off)
@@ -546,6 +564,7 @@ do_uninstall() {
             [ "$(state_get sleep_masked)" = yes ] && systemctl unmask $SLEEP_TARGETS >/dev/null 2>&1 && sed -i '/^sleep_masked=/d' "$STATE"
             ok "スリープしない設定を外しました(再起動から)"
         fi
+        sel hwsetup "$picked" && { sh "$REPO/scripts/hwsetup/install.sh" --uninstall && sed -i '/^hwsetup=/d' "$STATE" 2>/dev/null; ok "機種に合わせた音の設定を外しました(再起動から)"; }
         if sel audio "$picked"; then
             # shellcheck disable=SC2046
             systemctl --global unmask $(state_get audio_masked) >/dev/null 2>&1; sed -i '/^audio_masked=/d' "$STATE"
@@ -648,8 +667,13 @@ if has touch; then
     fi
 fi
 
-ANS_AUDIO_STOP=no
+ANS_AUDIO_STOP=no; ANS_AUDIO_HW=no
 if has audio; then
+    HW_NAME="$(sh "$REPO/scripts/hwsetup/opencruise-hwsetup" detect 2>/dev/null | head -n 1)"
+    HW_TEXT="ふつうの PC です。内蔵の音の機器を調べて、自動で使います。"
+    case "$HW_NAME" in *chromebook=yes*) HW_TEXT="Chromebook です。そのままでは内蔵の音が出ないことが多いので、入れてください。" ;; esac
+    ui_yesno "音" "この PC に合わせた音の設定(ドライバーの選択・音の経路)を入れますか?\n\n$HW_TEXT\n\n\
+起動のたびに自動で合わせます。OS のもとのファイルは書き換えません(--uninstall で外せます)。" yes && ANS_AUDIO_HW=yes
     AUDIO_FOUND=""
     for u in $AUDIO_UNITS; do [ -e "/usr/lib/systemd/user/$u" ] && AUDIO_FOUND="$AUDIO_FOUND ${u%%.*}"; done
     AUDIO_FOUND="$(echo "$AUDIO_FOUND" | xargs -n1 2>/dev/null | sort -u | xargs)"
@@ -699,7 +723,7 @@ if has perm; then
 fi
 has usb && SUMMARY+="・スマホの USB を開けるようにする($([ "$ANS_USB" = all ] && echo すべての USB 機器 || echo 主なメーカー))\n"
 has touch && [ -n "$ANS_TOUCH_DEV" ] && SUMMARY+="・タッチパネル: $([ "$ANS_TOUCH_ROT" = none ] && echo "補正しない" || echo "向きの補正 $ANS_TOUCH_ROT")\n"
-has audio && SUMMARY+="・音: audio グループ$([ "$ANS_AUDIO_STOP" = yes ] && echo "、PipeWire / PulseAudio を止める")\n"
+has audio && SUMMARY+="・音: audio グループ$([ "$ANS_AUDIO_HW" = yes ] && echo "、この PC に合わせた設定")$([ "$ANS_AUDIO_STOP" = yes ] && echo "、PipeWire / PulseAudio を止める")\n"
 has boot && SUMMARY+="・起動画面$(sel autostart "$BOOT_OPTS" && echo "・自動起動")$(sel grub "$BOOT_OPTS" && echo "・メッセージを隠す")$(sel backlight "$BOOT_OPTS" && echo "・起動中は最大の明るさ")\n"
 has cfmx5 && SUMMARY+="・CF-MX5: AC を挿したら起動する\n"
 ui_yesno "確認" "次のものを入れます。よろしいですか?\n\n$SUMMARY" yes || { echo "やめました(何も変えていません)"; exit 0; }

@@ -80,6 +80,7 @@
 #include "system/ShutdownManager.h"
 #include "system/UpdateManager.h"
 #include "system/WifiManager.h"
+#include "system/HardwareSetup.h"
 #include "vehicle/VehicleDataManager.h"
 #include "vehicle/EcuData.h"
 #include "core/Log.h"
@@ -265,6 +266,8 @@ static int runApplication(int argc, char *argv[]) {
                                              QStringLiteral("ms"), QStringLiteral("3000"));
     const QCommandLineOption fullscreen(QStringLiteral("fullscreen"), QStringLiteral("全画面表示"));
     const QCommandLineOption openSettings(QStringLiteral("open-settings"), QStringLiteral("設定画面を開いた状態で起動"));
+    const QCommandLineOption openSetup(QStringLiteral("open-setup"), QStringLiteral("開発用: 初期セットアップの画面を開いた状態で起動(値は段階の番号)"),
+                                       QStringLiteral("step"));
     const QCommandLineOption skipBoot(QStringLiteral("skip-boot"), QStringLiteral("起動(オープニング)画面を出さずに起動"));
     const QCommandLineOption exportSplash(QStringLiteral("export-splash"),
                                           QStringLiteral("起動画面を Linux の起動画面(Plymouth)用に書き出して終了"),
@@ -274,7 +277,7 @@ static int runApplication(int argc, char *argv[]) {
     const QCommandLineOption logLevel(QStringLiteral("log-level"),
                                       QStringLiteral("記録する最小レベル (debug/info/warn/error/fatal)"),
                                       QStringLiteral("level"));
-    parser.addOptions({testVideo, screenshot, screenshotDelay, fullscreen, openSettings, skipBoot, exportSplash, logDir, logLevel});
+    parser.addOptions({testVideo, screenshot, screenshotDelay, fullscreen, openSettings, openSetup, skipBoot, exportSplash, logDir, logLevel});
     parser.process(app);
 
     // ログ基盤を最初に立ち上げる。以降の qDebug/qInfo/qWarning も同じ形式でファイルに残る。
@@ -440,6 +443,7 @@ static int runApplication(int argc, char *argv[]) {
                          else systemSound.rescan();   // click / start / alert / caution
                      });
     opencruise::WifiManager wifi;
+    opencruise::HardwareSetup hardwareSetup(audioSettings);   // 初期セットアップと、機器の認識の状態
     shutdownManager.addTask(QStringLiteral("save-settings"), QStringLiteral("設定の保存"),
                             [](const opencruise::ShutdownManager::Done &done) {
                                 QSettings store(QSettings::IniFormat, QSettings::UserScope, QStringLiteral("OpenCruise"),
@@ -477,6 +481,7 @@ static int runApplication(int argc, char *argv[]) {
     engine.rootContext()->setContextProperty(QStringLiteral("updater"), &updater);
     engine.rootContext()->setContextProperty(QStringLiteral("imageImporter"), &imageImporter);
     engine.rootContext()->setContextProperty(QStringLiteral("wifi"), &wifi);
+    engine.rootContext()->setContextProperty(QStringLiteral("hardwareSetup"), &hardwareSetup);
     engine.rootContext()->setContextProperty(QStringLiteral("clock"), &clock);
     engine.rootContext()->setContextProperty(QStringLiteral("appInfo"), &appInfo);
     engine.rootContext()->setContextProperty(QStringLiteral("displaySettings"), &displaySettings);
@@ -501,6 +506,7 @@ static int runApplication(int argc, char *argv[]) {
     engine.rootContext()->setContextProperty(QStringLiteral("brightnessController"), &brightnessController);
     engine.rootContext()->setContextProperty(QStringLiteral("startFullscreen"), parser.isSet(fullscreen));
     engine.rootContext()->setContextProperty(QStringLiteral("startOnSettings"), parser.isSet(openSettings));
+    engine.rootContext()->setContextProperty(QStringLiteral("openSetupStep"), parser.isSet(openSetup) ? parser.value(openSetup).toInt() : -1);
     engine.rootContext()->setContextProperty(QStringLiteral("bootSkipped"), parser.isSet(skipBoot));   // 起動後の注意事項も出さない
     // 起動画面: Plymouth から引き継いだ(変わらない部分はフェードせずに最初から出す)/ Plymouth 用に書き出す
     engine.rootContext()->setContextProperty(QStringLiteral("splashHandoff"), splashHandoff);

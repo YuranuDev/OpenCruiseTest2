@@ -32,6 +32,7 @@ scripts/build-os.sh --os-update   # OS 全体の更新ファイル(.raucb)を作
 | `recipes-core/images/qt-appliance-image.bb` | Qt6 専用機の共通ベース(eglfs・ALSA・USB・UVC カメラ・NetworkManager(Wi-Fi)・avahi(mDNS))と、OS の版(`os-build-id`)・A/B 更新の部品(x86 実機) |
 | `recipes-core/images/opencruise-image.bb` | 上のベース + OpenCruise アプリ |
 | `recipes-opencruise/opencruise/` | アプリのレシピ(qt6-cmake)、自動起動(`opencruise-launch` が版を選ぶ)、USB メモリの読み取り専用マウント、udev・polkit の権限、専用ユーザー |
+| (アプリのレシピが入れるもの) `opencruise-hwsetup` | 機種(Chromebook など)に合わせた音のドライバー・経路の設定。もとは `scripts/hwsetup/`(Ubuntu 用のインストーラーと共通)。下の「機種ごとの設定と初期セットアップ」 |
 | (アプリのレシピが入れるもの) `/usr/share/opencruise/coreboot/` | リポジトリの `coreboot/`(起動ロゴ `bootlogo.bmp`)をそのまま置いたもの。coreboot の起動ロゴを変えるときの元データ |
 | `files/wic/opencruise-x86.wks.in` | x86 UEFI ディスク(EFI(GRUB)+ OS の面 A / B(各 4GB)+ /home 2GB)。wrynose は `files/wic/` しか探さない |
 | `files/wic/opencruise-grub.cfg.in` | GRUB の設定。grubenv(RAUC が書く)を見て、起動する面を選ぶ。3 回続けて「起動できた」印が付かない面は飛ばす |
@@ -124,6 +125,27 @@ evtest /dev/input/eventN                # libinput を通さない生のイベ�
 - **一覧にタッチパネルが無い(カーネルが認識していない)**: 内蔵のタッチパネルは I²C 接続のことが多く、`files/kernel/opencruise-touch.cfg`(`i2c-hid`・`hid-multitouch`・Intel の LPSS と GPIO のドライバ)を、レイヤーがカーネルに足します。カーネルの作り直し(数十分)が要ります。入ったかは、実機で `zcat /proc/config.gz | grep -E 'I2C_HID|HID_MULTITOUCH|PINCTRL_SUNRISEPOINT'` で確かめます。
 - **QEMU で試すとき**: `-device usb-tablet` は「タッチスクリーン」ではなく、絶対位置のマウスとして見えます。タップやドラッグは効きますが、`Capabilities: touch` にはなりません。タッチ専用の処理(マルチタッチなど)の確認は実機でします。
 
+## 機種ごとの設定と初期セットアップ
+
+必要なドライバー・ファームウェア・経路の設定は、対応機種の分をすべて OS に入れてあり、起動のたびに、その PC に合うものを選びます(ネットは要りません)。
+
+1. `opencruise-hwsetup.service`(ドライバーが読まれる前。毎回): 機種(DMI)と音声チップ(ACPI)を調べ、使うドライバー(SOF / AVS / SST)を `/run/modprobe.d/opencruise-hw.conf` に書く。
+   ディスクには何も書かないので、再起動は要らず、OS の A/B 更新の後や、ディスクを別の PC に移したときも、その PC に合う
+2. `opencruise-hwsetup-audio@<カード>.service`(サウンドカードが現れたとき): UCM(Chromebook 用は alsa-ucm-conf-cros を足したもの)で音の経路を有効にし、スピーカー・ヘッドホン・マイクの番号を調べる
+3. 結果は `/run/opencruise-hw/status`。アプリは、これを初期セットアップの画面(初回の起動で出る。設定 > システム > 初期セットアップ からも開ける)に出し、
+   出力先が「自動」のときの機器として使う(スピーカーとヘッドホンが別々の番号の機種では、ヘッドホンの差し込みで切り替える)
+
+| 機種 | ドライバー |
+|---|---|
+| Chromebook: Gemini Lake・Comet Lake(IdeaPad CB-13IML05 など)・Jasper Lake・Tiger Lake・Alder Lake 以降 | SOF |
+| Chromebook: Skylake・Kaby Lake・Apollo Lake | AVS(MAX98357A のスピーカーは、音量を抑える仕組みが無く壊れるおそれがあるので使わない) |
+| Chromebook: Bay Trail・Braswell・Broadwell の一部 | SST(ファームウェアが無ければ SOF。この OS では Bay Trail・Braswell は SOF) |
+| ふつうの PC | カーネルの自動(HDA など) |
+| AMD の Chromebook | 未対応(この OS は Intel 用) |
+
+- 今の判別: `/usr/libexec/opencruise-hwsetup detect` / 記録: `journalctl -b -u 'opencruise-hwsetup*'`
+- 手で変える: `/etc/opencruise/hwsetup.conf` に `DSP_DRIVER=sof` など(書き方は `scripts/hwsetup/opencruise-hwsetup` の先頭)。OS を更新すると、このファイルは戻る
+
 ## 音声デバイスが見つからないとき(Chromebook など)
 
 Chromebook(Intel)の音声は、Intel の DSP(SOF)のファームウェアとトポロジ、カーネルの SOF ドライバとマシンドライバがそろって初めて、ALSA のカードとして現れます。
@@ -143,7 +165,7 @@ cat /sys/class/dmi/id/product_name /sys/class/dmi/id/board_name   # 機種名(�
 - **`dmesg` に `sof-audio-pci-intel-*` や `snd_sof` が出ない**: SOF のドライバが読み込まれていません。`lsmod | grep snd` と、`zcat /proc/config.gz | grep SND_SOC_SOF` で確かめます。
 - **SOF は読み込まれるのに、カードが 1 枚も出ない**: マシンドライバ(コーデックの組み合わせ)が見つかっていません。機種名と `dmesg` の `no matching ... machine` の行を、教えてください。
 - **起動直後に、スピーカーとヘッドホンの両方から出る・どちらからも出ない(初期状態の音の設定が不定)**: アプリが起動時と 1 秒ごとに、使う出口(ヘッドホンを挿していればヘッドホン、なければスピーカー)だけを入れ、もう一方とライン出力を切ります。OpenCruise 専用 OS ではこれが既定です(設定「音 > 出力先」の「内蔵の音の出口」が「挿したら切り替え」)。HDMI は切りません。ヘッドホンの差し込みが読めない機器では、両方を入れたままにします
-- **カードは出るのに、音が出ない**: コーデックの経路(DAPM)が有効になっていない可能性があります。`alsaucm -c <カード名> set _verb HiFi set _enadev Speaker` で試します(UCM の名前は `alsaucm listcards` で調べます)。
+- **カードは出るのに、音が出ない**: コーデックの経路(DAPM)が有効になっていない可能性があります。`opencruise-hwsetup` が自動で有効にするので、まず `/run/opencruise-hw/status` の `ucm_problem` と `journalctl -b -u 'opencruise-hwsetup*'` を見ます。手では `ALSA_CONFIG_UCM2=/run/opencruise-hw/ucm2 alsaucm -c hw:0 set _verb HiFi set _enadev Speaker` で試します。
 
 ## 確認済み・未確認
 

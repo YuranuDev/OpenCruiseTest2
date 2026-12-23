@@ -246,8 +246,20 @@ void muteOtherOutputs(snd_mixer_t *mixer, snd_mixer_elem_t *spk, snd_mixer_elem_
 
 } // namespace
 
-OutputRouteState applyOutputRoute(int mode) {
+QString cardOf(const QString &device) {
+    const qsizetype at = device.indexOf(QLatin1String("CARD="));
+    return at < 0 ? QString() : device.mid(at + 5).section(QLatin1Char(','), 0, 0);
+}
+
+int headphonePlugged(const QString &device) {
+    const QString name = cardOf(device);
+    const int card = name.isEmpty() ? -1 : snd_card_get_index(name.toLatin1().constData());
+    return card < 0 ? -1 : readJack(card);
+}
+
+OutputRouteState applyOutputRoute(int mode, const QString &splitCard) {
     OutputRouteState st;
+    const int split = splitCard.isEmpty() ? -1 : snd_card_get_index(splitCard.toLatin1().constData());
     QStringList cards;
     int card = -1;
     while (snd_card_next(&card) == 0 && card >= 0) {
@@ -284,7 +296,8 @@ OutputRouteState applyOutputRoute(int mode) {
                     }
                 }
                 bool wantSpk = true, wantHp = true;
-                if (mode == 1 && plugged >= 0) { wantSpk = plugged == 0; wantHp = plugged == 1; }   // 状態が分からなければ両方
+                if (mode == 1 && card == split) {}   // 別々の PCM: 両方入れておき、出力先のほうを切り替える
+                else if (mode == 1 && plugged >= 0) { wantSpk = plugged == 0; wantHp = plugged == 1; }   // 状態が分からなければ両方
                 else if (mode == 2) wantHp = false;
                 else if (mode == 3) wantSpk = false;
                 setSwitch(spk, wantSpk, QStringLiteral("speaker (%1)").arg(QString::fromLatin1(snd_mixer_selem_get_name(spk))));

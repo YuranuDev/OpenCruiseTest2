@@ -1,0 +1,12 @@
+# 機器の認識の状態を調べ直す(/run/opencruise-hw/status)。起動時と、アプリの「調べ直す」から動く
+[Unit]
+Description=OpenCruise hardware report
+After=opencruise-hwsetup.service
+
+[Service]
+Type=oneshot
+TimeoutStartSec=30
+ExecStart=/usr/libexec/opencruise-hwsetup report
+
+[Install]
+WantedBy=multi-user.target

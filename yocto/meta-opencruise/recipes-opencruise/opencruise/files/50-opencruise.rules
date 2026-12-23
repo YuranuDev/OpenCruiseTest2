@@ -27,5 +27,7 @@ polkit.addRule(function (action, subject) {
     var unit = action.lookup("unit") || "";
     var verb = action.lookup("verb") || "";
     if (unit.indexOf("opencruise-usb-mount@") === 0 && verb === "stop") return polkit.Result.YES;
+    // 機器の認識の状態を調べ直す(初期セットアップの「調べる」)
+    if (unit === "opencruise-hwsetup-report.service" && verb === "start") return polkit.Result.YES;
     return polkit.Result.NOT_HANDLED;
 });

@@ -31,6 +31,17 @@ do_install() {
     done
 }
 
+# Raptor Lake の Chromebook は、Alder Lake と同じトポロジを「sof-rpl-」の名前で探すが、配布版にはその名前が無いものがある。
+# sof-adl-max98360a-cs42l42 も、ChromeOS と同じく sof-adl-max98360a-rt5682 を使う
+do_install:append() {
+    cd ${D}${nonarch_base_libdir}/firmware/intel/sof-tplg
+    [ -e sof-adl-max98360a-cs42l42.tplg ] || ln -s sof-adl-max98360a-rt5682.tplg sof-adl-max98360a-cs42l42.tplg
+    for f in sof-adl-*.tplg; do
+        rpl="sof-rpl-${f#sof-adl-}"
+        [ -e "$rpl" ] || ln -s "$f" "$rpl"
+    done
+}
+
 PACKAGES = "${PN}"
 FILES:${PN} = "${nonarch_base_libdir}/firmware/intel"
 # ファームウェアは書き換えない・実行しない塊なので、その検査には掛からない

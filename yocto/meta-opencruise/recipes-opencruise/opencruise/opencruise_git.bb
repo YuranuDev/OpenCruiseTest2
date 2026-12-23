@@ -3,7 +3,7 @@ DESCRIPTION = "Android Auto の映像・メーター・バックカメラなど�
 HOMEPAGE = "https://github.com/YuranuDev/OpenCruiseTest2"
 # アプリは GPL-3.0-or-later。リンクしている aasdk が GPL-3.0-or-later なので、アプリも同じ条件で配る(全文はリポジトリ直下の LICENSE)。
 # 同梱の素材: フォントは OFL-1.1、アイコンフォントは Apache-2.0、効果音は CC-BY-4.0(詳しくは THIRD-PARTY-NOTICES.md)
-LICENSE = "GPL-3.0-or-later & OFL-1.1 & Apache-2.0 & CC-BY-4.0"
+LICENSE = "GPL-3.0-or-later & OFL-1.1 & Apache-2.0 & CC-BY-4.0 & BSD-3-Clause"
 LIC_FILES_CHKSUM = "file://LICENSE;md5=1c76c4cc354acaac30ed4d5eefea7245"
 
 # 取り込み元。scripts/build-os.sh で「このフォルダの中身を使う」を選ぶと、local.conf の externalsrc がこの SRC_URI より優先される。
@@ -149,7 +149,25 @@ do_install() {
     install -m 0755 ${OC_UNPACK}/opencruise-usb-mount ${D}${libexecdir}/opencruise-usb-mount
     install -m 0644 ${OC_UNPACK}/opencruise-usb-mount@.service ${D}${systemd_system_unitdir}/opencruise-usb-mount@.service
     install -m 0644 ${OC_UNPACK}/80-opencruise-usb.rules ${D}${sysconfdir}/udev/rules.d/80-opencruise-usb.rules
+
+    # 機種ごとの音のドライバー・音の経路の設定(Chromebook など。Ubuntu 用のインストーラーと同じものを使う)
+    sh ${S}/scripts/hwsetup/install.sh --root ${D}
 }
+
+# 機種ごとの設定は、別のパッケージ(opencruise-hwsetup)に分ける
+PACKAGES =+ "${PN}-hwsetup"
+SUMMARY:${PN}-hwsetup = "OpenCruise: 機種(Chromebook など)に合わせた音のドライバー・経路の設定"
+LICENSE:${PN}-hwsetup = "GPL-3.0-or-later & BSD-3-Clause"
+FILES:${PN}-hwsetup = " \
+    ${libexecdir}/opencruise-hwsetup \
+    ${datadir}/opencruise/hwsetup \
+    ${nonarch_base_libdir}/firmware/updates \
+    ${nonarch_libdir}/udev/rules.d/92-opencruise-hwsetup.rules \
+    ${systemd_system_unitdir}/opencruise-hwsetup*.service \
+"
+# alsaucm: 経路の設定を実行する / alsa-ucm-conf: 標準の設定(Chromebook 用をこれに足して使う)
+RDEPENDS:${PN}-hwsetup = "alsa-utils-alsaucm alsa-ucm-conf"
+RDEPENDS:${PN} += "${PN}-hwsetup"
 
 # opencruise-usb-mount@.service は udev(80-opencruise-usb.rules)から USB メモリごとに起動するテンプレートなので、
 # SYSTEMD_SERVICE には入れない(有効化しない)。systemd.bbclass は SYSTEMD_SERVICE のユニットしか自動で入れないので、ここで入れる
@@ -161,7 +179,9 @@ FILES:${PN} += " \
 "
 CONFFILES:${PN} += "${sysconfdir}/opencruise/opencruise.env"
 
+SYSTEMD_PACKAGES = "${PN} ${PN}-hwsetup"
 SYSTEMD_SERVICE:${PN} = "opencruise.service"
+SYSTEMD_SERVICE:${PN}-hwsetup = "opencruise-hwsetup.service opencruise-hwsetup-report.service"
 SYSTEMD_AUTO_ENABLE = "enable"
 
 # アプリを動かす専用ユーザー(画面・入力・音・カメラ・USB・シリアルのグループ)

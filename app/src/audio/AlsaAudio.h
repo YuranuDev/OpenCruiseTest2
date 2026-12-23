@@ -77,8 +77,17 @@ struct OutputRouteState {
     bool speakerOn = false;   ///< 切り替えた後のスピーカー
     bool headphoneOn = false; ///< 切り替えた後のヘッドホン
 };
-/** @brief mode に合わせてスイッチを切り替え(mode 0 なら読むだけ)、今の状態を返す。 */
-OutputRouteState applyOutputRoute(int mode);
+/**
+ * @brief mode に合わせてスイッチを切り替え(mode 0 なら読むだけ)、今の状態を返す。
+ * @param splitCard スピーカーとヘッドホンが別々の PCM になっているカードの名前(無ければ空)。このカードの「挿したら切り替え」は、
+ *                  スイッチではなく出力先(PCM)を変えて行う(AudioSettings::autoOutput)ので、両方のスイッチを入れておく
+ */
+OutputRouteState applyOutputRoute(int mode, const QString &splitCard = QString());
+
+/** @brief 機器名("plughw:CARD=名前,DEV=番号")の「名前」。 */
+QString cardOf(const QString &device);
+/** @brief その機器のカードの、ヘッドホンの差し込み: -1 = 分からない / 0 = 挿していない / 1 = 挿している。 */
+int headphonePlugged(const QString &device);
 
 /** @brief サウンドカードの構成を表す文字列(抜き差しの検出用。変わったら一覧を読み直す)。 */
 QString cardsSignature();

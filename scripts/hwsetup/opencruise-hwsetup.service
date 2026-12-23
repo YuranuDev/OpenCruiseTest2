@@ -1,0 +1,15 @@
+# 機種を調べて、使う音のドライバーを決める(/run/modprobe.d)。udev がドライバーを読み込む前に、毎回の起動で動く(0.1 秒ほど)
+[Unit]
+Description=OpenCruise hardware setup (choose the audio driver)
+DefaultDependencies=no
+After=systemd-remount-fs.service
+Before=systemd-udevd.service systemd-udev-trigger.service systemd-modules-load.service sysinit.target shutdown.target
+Conflicts=shutdown.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/libexec/opencruise-hwsetup boot
+
+[Install]
+WantedBy=sysinit.target

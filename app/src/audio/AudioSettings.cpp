@@ -12,6 +12,7 @@
 #include <QSysInfo>
 
 #include "core/Log.h"
+#include "system/HardwareSetup.h"
 
 #ifdef OPENCRUISE_WITH_ALSA
 #include "AlsaAudio.h"
@@ -96,7 +97,8 @@ AudioSettings::AudioSettings(QObject *parent) : QObject(parent) {
     refreshAlsa();
     cardWatch_.setInterval(2000);
     connect(&cardWatch_, &QTimer::timeout, this, [this]() {
-        if (alsa::cardsSignature() != cardSignature_) refreshAlsa();
+        // 調べた機器の結果は、カードが現れた少し後に書かれるので、それも見る
+        if (alsa::cardsSignature() != cardSignature_ || readHardware() != QStringList{hwSpeaker_, hwHeadphones_, hwMic_}) refreshAlsa();
     });
     cardWatch_.start();
     // 出口の既定: OpenCruise 専用 OS は「挿したら切り替え」。Chromebook などは、起動直後の音の設定が不定で、スピーカーと
@@ -121,9 +123,44 @@ void AudioSettings::setOutputRoute(int mode) {
     applyRoute();
 }
 
+QStringList AudioSettings::readHardware() {
+    const HardwareSetup::Status st = HardwareSetup::readStatus();
+    return {st.value(QStringLiteral("speaker")).value(0), st.value(QStringLiteral("headphones")).value(0),
+            st.value(QStringLiteral("mic")).value(0)};
+}
+
+void AudioSettings::announceAutoOutput() {
+    const QString now = autoOutput();
+    if (now == autoAnnounced_) return;
+    autoAnnounced_ = now;
+    log::info("AUDIO", QStringLiteral("automatic output: %1").arg(now));
+    for (int i = 0; i < GroupCount; ++i) {
+        if (alsaDevice(static_cast<Group>(i)) == now) emit deviceChangedFor(i);
+    }
+}
+
+QString AudioSettings::autoOutput() const {
+    if (hwSpeaker_.isEmpty() && hwHeadphones_.isEmpty()) return QStringLiteral("default");
+    if (hwSpeaker_.isEmpty()) return hwHeadphones_;
+    if (!splitOutputs()) return hwSpeaker_;
+    if (outputRoute_ == 2) return hwSpeaker_;                       // スピーカーだけ
+    if (outputRoute_ == 3) return hwHeadphones_;                    // ヘッドホンだけ
+    return autoPlugged_ == 1 ? hwHeadphones_ : hwSpeaker_;          // 挿したら切り替え(差し込みが分からなければスピーカー)
+}
+
 void AudioSettings::applyRoute() {
 #ifdef OPENCRUISE_WITH_ALSA
-    const alsa::OutputRouteState st = alsa::applyOutputRoute(outputRoute_);
+    if (splitOutputs()) {
+        // スピーカーとヘッドホンが別々の PCM: 差し込みが変わったら、出力先を選んでいないグループの出力先を切り替える
+        const int plugged = alsa::headphonePlugged(hwHeadphones_);
+        if (plugged != autoPlugged_) {
+            autoPlugged_ = plugged;
+            if (!routeAvailable_)
+                log::info("AUDIO", QStringLiteral("headphone jack: %1").arg(plugged == 1 ? QStringLiteral("plugged in") : plugged == 0 ? QStringLiteral("unplugged") : QStringLiteral("state unknown")));
+        }
+    }
+    announceAutoOutput();
+    const alsa::OutputRouteState st = alsa::applyOutputRoute(outputRoute_, splitOutputs() ? alsa::cardOf(hwSpeaker_) : QString());
     if (st.plugged != headphonePlugged_ && st.available)
         log::info("AUDIO", QStringLiteral("headphone %1").arg(st.plugged == 1 ? QStringLiteral("plugged in") : st.plugged == 0 ? QStringLiteral("unplugged") : QStringLiteral("state unknown")));
     if (st.available != routeAvailable_ || st.cards != routeCards_ || st.plugged != headphonePlugged_
@@ -148,11 +185,12 @@ bool AudioSettings::usesAlsa() {
 
 QString AudioSettings::alsaDevice(Group group) const {
     const QString &id = alsaSelected_[group];
-    return !id.isEmpty() && alsaOutputIds_.contains(id) ? id : QStringLiteral("default");
+    return !id.isEmpty() && alsaOutputIds_.contains(id) ? id : autoOutput();
 }
 
 QString AudioSettings::alsaMicDevice() const {
-    return !alsaMicSelected_.isEmpty() && alsaInputIds_.contains(alsaMicSelected_) ? alsaMicSelected_ : QStringLiteral("default");
+    return !alsaMicSelected_.isEmpty() && alsaInputIds_.contains(alsaMicSelected_) ? alsaMicSelected_
+           : hwMic_.isEmpty() ? QStringLiteral("default") : hwMic_;
 }
 
 void AudioSettings::refreshAlsa() {
@@ -161,9 +199,17 @@ void AudioSettings::refreshAlsa() {
     for (int i = 0; i < GroupCount; ++i) before[i] = alsaDevice(static_cast<Group>(i));
     const QString micBefore = alsaMicDevice();
     cardSignature_ = alsa::cardsSignature();
+    const QStringList hw = readHardware();
+    hwSpeaker_ = hw[0];
+    hwHeadphones_ = hw[1];
+    hwMic_ = hw[2];
+    if (splitOutputs()) autoPlugged_ = alsa::headphonePlugged(hwHeadphones_);
     alsaOutputIds_.clear();
     alsaInputIds_.clear();
-    QStringList outNames{QStringLiteral("システム既定")}, inNames{QStringLiteral("システム既定")};
+    // 調べた機器があるときは「自動」(ALSA の default ではなく、その機器を使う)
+    QStringList outNames{hwSpeaker_.isEmpty() && hwHeadphones_.isEmpty() ? QStringLiteral("システム既定")
+                         : splitOutputs() ? QStringLiteral("自動(スピーカー。挿したらヘッドホン)") : QStringLiteral("自動(この PC に合わせる)")};
+    QStringList inNames{hwMic_.isEmpty() ? QStringLiteral("システム既定") : QStringLiteral("自動(この PC に合わせる)")};
     for (const alsa::DeviceInfo &d : alsa::outputDevices()) {
         alsaOutputIds_ << d.id;
         outNames << d.name;
@@ -188,6 +234,10 @@ void AudioSettings::refreshAlsa() {
         if (alsaDevice(static_cast<Group>(i)) != before[i]) emit deviceChangedFor(i);
     }
     if (alsaMicDevice() != micBefore) emit micChanged();
+    if (autoAnnounced_ != autoOutput()) {
+        autoAnnounced_ = autoOutput();   // 知らせるのは上で済んでいる
+        log::info("AUDIO", QStringLiteral("automatic output: %1").arg(autoAnnounced_));
+    }
 #endif
 }
 
