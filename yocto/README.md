@@ -33,7 +33,7 @@ scripts/build-os.sh --os-update   # OS 全体の更新ファイル(.raucb)を作
 | `recipes-core/images/opencruise-image.bb` | 上のベース + OpenCruise アプリ |
 | `recipes-opencruise/opencruise/` | アプリのレシピ(qt6-cmake)、自動起動(`opencruise-launch` が版を選ぶ)、USB メモリの読み取り専用マウント、udev・polkit の権限、専用ユーザー |
 | (アプリのレシピが入れるもの) `/usr/share/opencruise/coreboot/` | リポジトリの `coreboot/`(起動ロゴ `bootlogo.bmp`)をそのまま置いたもの。coreboot の起動ロゴを変えるときの元データ |
-| `files/wic/opencruise-x86.wks.in` | x86 UEFI ディスク(EFI(GRUB)+ OS の面 A / B(各 2GB)+ /home 2GB)。wrynose は `files/wic/` しか探さない |
+| `files/wic/opencruise-x86.wks.in` | x86 UEFI ディスク(EFI(GRUB)+ OS の面 A / B(各 4GB)+ /home 2GB)。wrynose は `files/wic/` しか探さない |
 | `files/wic/opencruise-grub.cfg.in` | GRUB の設定。grubenv(RAUC が書く)を見て、起動する面を選ぶ。3 回続けて「起動できた」印が付かない面は飛ばす |
 | `recipes-bsp/grub/` | GRUB に埋め込む設定の差し替え。標準のものは、ほかのディスク(挿さっている USB メモリなど)の設定を読んでしまうことがある |
 | `recipes-core/opencruise-ab/` | どちらの面でも /home と /boot/efi をつなぐマウント、アプリのユーザーが RAUC を使える D-Bus の許可 |
@@ -85,9 +85,9 @@ OS 全体(カーネル・ライブラリ・設定・アプリ)を、書き込み
 - 更新ファイルには署名が付く。鍵は `build-os.sh` が `<作業フォルダ>/rauc-keys/` に初回だけ自動で作る(手作業は要らない)。
   **このフォルダを消すと、それまでに書き込んだ車には OS の更新を入れられなくなる**(書き込み直しが要る)。ほかの PC でビルドするときは、フォルダごと写す
 - ディスクの形が変わったので、この仕組みより前に書き込んだ車は、一度 `--flash` で書き込み直す(/home の中身も消える)
-- 面は 2GB(`conf/distro/opencruise-os.conf` の `OPENCRUISE_SLOT_MB`)。OS(中身の 1.3 倍)がそれより大きくなると、ビルドが `IMAGE_ROOTFS_MAXSIZE` で止まる。
+- 面は 4GB(`conf/distro/opencruise-os.conf` の `OPENCRUISE_SLOT_MB`)。OS(中身の 1.3 倍)がそれより大きくなると、ビルドが `IMAGE_ROOTFS_MAXSIZE` で止まる。
   大きさを変えると、もう OS を入れた PC は書き込み直しになる
-- ファームウェアは、同じファイルの `MACHINE_EXTRA_RRECOMMENDS` に書いた PC 向けのものだけを入れる(`linux-firmware` 全部だと約 1.8GB あり、面に収まらない)
+- ファームウェアは、同じファイルの `MACHINE_EXTRA_RRECOMMENDS` に書いた PC 向けのものだけを入れる(`linux-firmware` 全部だと約 1.8GB 増え、更新ファイルも大きくなる)
 
 ## 公開用のビルド(イメージを配るとき)
 

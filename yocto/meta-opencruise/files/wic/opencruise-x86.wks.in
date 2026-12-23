@@ -1,7 +1,7 @@
 # OpenCruise の x86 UEFI ディスク(OS の A/B 更新つき):
 #   1 boot     EFI(GRUB と、起動する面の記録 grubenv)。動いている OS では /boot/efi
 #              (--part-type は「EFI システム パーティション」の印。無いと、内蔵ディスクから起動しない PC がある)
-#   2 rootfsA  OS の面 A(2 GB = conf/distro/opencruise-os.conf の OPENCRUISE_SLOT_MB。最初はここに OS が入る)
+#   2 rootfsA  OS の面 A(4 GB = conf/distro/opencruise-os.conf の OPENCRUISE_SLOT_MB。最初はここに OS が入る)
 #   3 rootfsB  OS の面 B(A と同じ大きさ。最初は空。OS の更新で、動いていない方の面に新しい OS を書く)
 #   4 data     /home(アプリの設定・ログ・背景画像・アプリの更新・録画などの書き込み領域)
 # 起動は GRUB(待ち時間 0 でメニューは出さない)。どちらの面で起動するかは GRUB が grubenv を見て決める
