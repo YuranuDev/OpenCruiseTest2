@@ -7,8 +7,11 @@
 // resizeWidget / resetLayout / configOf)と settingsRequested シグナルを使う。
 //
 // 編集モード(editMode。初期画面・Android Auto 画面の「編集」で入る):
-//  - グリッドを常に出し、各ウィジェットに名前・大きさ(「3 x 2」)・設定と削除の丸いボタンを重ねる(WidgetHost)
-//  - ウィジェットの中身は操作できない。タップで選択/解除(selection)、ドラッグですぐ移動(長押しは要らない)
+//  - グリッドを常に出し、各ウィジェットに名前と大きさ(「3 x 2」)を重ねる。設定・削除のボタンと大きさのつまみは、
+//    選んだウィジェットにだけ出す(WidgetHost)
+//  - ウィジェットの中身は操作できない。タップで選ぶ(selection。multiSelect の間は続けて選べる)、ダブルタップで設定、
+//    ドラッグですぐ移動(長押しは要らない)。空いているマスを押すと、そこへ追加する(pickerRequested(cell))
+//  - 中身の見せ方(editLook)は、普通・半透明・枠だけ。選んだものはいつも普通に見せる
 //  - 選んだウィジェットをドラッグすると、選択中のものが並びを保ってまとめて動く(入らない・重なる場所には置けない)
 // 編集モードでないときの操作(ダブルタップで設定、長押しで移動)は今まで通り。
 import QtQuick
@@ -36,6 +39,8 @@ Item {
     // ---- 編集モード・選択 ----
     property bool editMode: false
     property var selection: []          // 選んだウィジェットの ID
+    property string editLook: "half"    // "normal" / "half" / "frame"
+    property bool multiSelect: false    // 続けて選べるか(false ならタップで選び直す)
     onEditModeChanged: if (!editMode) clearSelection()
     // ページの束(WidgetPages)へ知らせる(ページをまたいだ選択の数を数え直すため。Android Auto 画面では無し)
     onSelectionChanged: if (pages && pages.noteSelectionChanged) pages.noteSelectionChanged()
@@ -80,7 +85,7 @@ Item {
     readonly property int count: layout.count
 
     signal settingsRequested(string wid)
-    signal pickerRequested()
+    signal pickerRequested(var cell)   // cell: 押した空きマス { col, row }(ボタンから開いたときは null)
 
     ListModel { id: layout; dynamicRoles: true }
 
@@ -204,6 +209,13 @@ Item {
     function isSelected(wid) { return selection.indexOf(wid) >= 0 }
     function toggleSelect(wid) {
         selection = isSelected(wid) ? selection.filter(w => w !== wid) : selection.concat([wid])
+    }
+    // タップでの選択: 続けて選ぶ間は足す/外す、そうでなければ、それだけを選ぶ(もう一度タップで外す)
+    function tapSelect(wid) {
+        if (multiSelect) { toggleSelect(wid); return }
+        const only = isSelected(wid)
+        if (pages && pages.clearAllSelection) pages.clearAllSelection()
+        selection = only ? [] : [wid]
     }
     function clearSelection() { if (selection.length > 0) selection = [] }
     function selectAll() {
@@ -363,10 +375,11 @@ Item {
         }
         return null
     }
-    function addWidget(type, initialConfig) {
+    // type を置ける場所と大きさ。at({ col, row })があれば、そのマスを含む場所を先に探す。無ければ null
+    function bestSpot(type, at, wantW, wantH) {
         const def = WidgetRegistry.find(type)
-        if (!def) return false
-        const dw = Math.min(cols, def.defaultSize.w), dh = Math.min(rows, def.defaultSize.h)
+        if (!def) return null
+        const dw = Math.min(cols, wantW || def.defaultSize.w), dh = Math.min(rows, wantH || def.defaultSize.h)
         const mw = Math.min(dw, def.minSize.w), mh = Math.min(dh, def.minSize.h)
         let best = null
         for (let w = dw; w >= mw; --w) {
@@ -374,14 +387,28 @@ Item {
                 const area = w * h
                 const shapeDiff = (dw - w) + (dh - h)
                 if (best && (area < best.area || (area === best.area && shapeDiff >= best.shapeDiff))) continue
-                const spot = findFreeSpot(w, h)
+                const spot = at ? spotAround(at, w, h) : findFreeSpot(w, h)
                 if (spot) best = { col: spot.col, row: spot.row, w: w, h: h, area: area, shapeDiff: shapeDiff }
             }
         }
-        if (!best) {
-            notifications.show("空きがありません", "ウィジェットを削除するか、サイズを小さくしてください", 2, "widgets")
-            return false
+        return best || (at ? bestSpot(type, null, wantW, wantH) : null)
+    }
+    // at のマスを含む w x h の空き(at が左上に近いものを先に)
+    function spotAround(at, w, h) {
+        for (let dr = 0; dr < h; ++dr) {
+            for (let dc = 0; dc < w; ++dc) {
+                const c = at.col - dc, r = at.row - dr
+                if (c < 0 || r < 0 || c + w > cols || r + h > rows) continue
+                if (!overlaps(c, r, w, h, "")) return { col: c, row: r }
+            }
         }
+        return null
+    }
+    function canAdd(type) { return bestSpot(type, null) !== null }
+    function addWidget(type, initialConfig, at) {
+        const best = bestSpot(type, at || null)
+        if (!best) return false   // 置ける場所が無い(知らせるのは呼び出し側)
+        const def = WidgetRegistry.find(type)
         // 通知・警告の設定は、同じ種類のほかのウィジェットと共通(リンク)なので、今の値を引き継ぐ
         const linked = WidgetRegistry.withLinked(type, Object.assign({}, def.defaultConfig, initialConfig || {}))
         const cfg = Object.assign({}, initialConfig || {})
@@ -391,6 +418,37 @@ Item {
         saveLayout()
         return true
     }
+    // ---- 複製・ほかのページへの移動 ----
+    function itemData(wid) {
+        const i = indexOfId(wid)
+        if (i < 0) return null
+        const it = layout.get(i)
+        return { type: it.wtype, w: it.w, h: it.h, col: it.col, row: it.row, config: JSON.parse(JSON.stringify(it.config || {})) }
+    }
+    // d(itemData)と同じものを空きに置く。同じマスが空いていればそこへ。置いたものの ID(置けなければ "")
+    function insertCopy(d) {
+        if (!d) return ""
+        const best = !overlaps(d.col, d.row, d.w, d.h, "") ? d : bestSpot(d.type, null, d.w, d.h)
+        if (!best) return ""
+        const wid = newId()
+        layout.append({ wid: wid, wtype: d.type, col: best.col, row: best.row, w: best.w, h: best.h, config: d.config })
+        saveLayout()
+        return wid
+    }
+    // 選んだウィジェットを複製する。複製したものを選び直し、置けなかった数を返す
+    function duplicateSelected() {
+        const made = []
+        let left = 0
+        for (const s of selection) {
+            const wid = insertCopy(itemData(s))
+            if (wid === "") left++
+            else made.push(wid)
+        }
+        if (made.length > 0) selection = made
+        return left
+    }
+    // アニメーション無しで外す(ほかのページへ移すとき)
+    function takeOut(wid) { finishRemove(wid) }
 
     function removeWidget(wid) {
         const i = indexOfId(wid)
@@ -402,7 +460,7 @@ Item {
         if (i >= 0) {
             layout.remove(i)
             unpark()          // 空きができたので、よけておいたウィジェットを戻せるか試す
-            saveLayout()
+            saveLayout("remove")
         }
     }
 
@@ -544,7 +602,7 @@ Item {
         const cur = Object.assign({}, layout.get(i).config)
         cur[key] = value
         layout.setProperty(i, "config", cur)
-        saveLayout()
+        saveLayout("config:" + wid + ":" + key)
         WidgetRegistry.publishLinked(layout.get(i).wtype, configOf(wid), key, value, wid, true)
     }
 
@@ -600,16 +658,46 @@ Item {
     }
 
     // ---------------------------------------------------------------- 保存・復元
-    function saveLayout() {
+    // 今の配置(保存する形)。よけておいたウィジェットも残す(空きができたら戻す)
+    function layoutList() {
         const list = []
         for (let i = 0; i < layout.count; ++i) {
             const it = layout.get(i)
             list.push({ id: it.wid, type: it.wtype, col: it.col, row: it.row, w: it.w, h: it.h, config: it.config })
         }
-        // よけておいたウィジェットも保存に残す(空きができたら戻す)
-        if (pages) pages.savePage(pageIndex, list.concat(parked))
+        return list.concat(parked)
+    }
+    // tag: 「元に戻す」で、続いた変更を 1 つにまとめる目印(EditHistory)
+    function saveLayout(tag) {
+        if (pages) pages.savePage(pageIndex, layoutList(), tag)
         revision++
     }
+    // 配置を list(layoutList の形)に合わせる。同じ ID のものは作り直さずに動かす(「元に戻す」用。保存はしない)
+    function applyLayout(list) {
+        const placed = [], rest = [], keep = {}
+        for (const e of list) {
+            const bad = overlapsBlocked(e.col, e.row, e.w, e.h) || placed.some(p => rectsOverlap(p, e))
+            if (bad) { rest.push(e); continue }
+            placed.push(e)
+            keep[e.id] = true
+        }
+        for (let i = layout.count - 1; i >= 0; --i) if (!keep[layout.get(i).wid]) layout.remove(i)
+        for (const e of placed) {
+            const i = indexOfId(e.id)
+            if (i < 0) {
+                layout.append({ wid: e.id, wtype: e.type, col: e.col, row: e.row, w: e.w, h: e.h, config: e.config || {} })
+                continue
+            }
+            const it = layout.get(i)
+            for (const k of ["col", "row", "w", "h"]) if (it[k] !== e[k]) layout.setProperty(i, k, e[k])
+            if (JSON.stringify(it.config) !== JSON.stringify(e.config)) layout.setProperty(i, "config", e.config || {})
+        }
+        parked = rest
+        selection = selection.filter(w => keep[w])
+        revision++
+    }
+    // (c, r) のマスが空いているか(空きマスの「+」用)
+    function cellFree(c, r) { revision; layout.count; blocked; return !overlaps(c, r, 1, 1, "") }
 
     function loadLayout() {
         layout.clear()
@@ -687,6 +775,15 @@ Item {
                 color: "transparent"
                 border.width: 1
                 border.color: Theme.mix(Theme.panelBorder, Theme.accent, 0.25)
+                MaterialIcon {   // 空いているマス: 押すとそこへ追加できる
+                    anchors.centerIn: parent
+                    visible: widgetArea.editMode && !widgetArea.dragging && !widgetArea.resizing
+                             && widgetArea.cellFree(index % widgetArea.cols, Math.floor(index / widgetArea.cols))
+                    name: "add"
+                    size: Math.round(Math.min(parent.width, parent.height) * 0.34)
+                    color: Theme.accent
+                    opacity: 0.55
+                }
             }
         }
 
@@ -737,6 +834,28 @@ Item {
         }
     }
 
+    // 編集モード: 空いているマスのタップで追加、横に払ってページの切り替え、続けて選んでいないときは選択を外す
+    MouseArea {
+        anchors.fill: parent
+        enabled: widgetArea.editMode
+        property real startX: 0
+        property real startY: 0
+        onPressed: (m) => { startX = m.x; startY = m.y }
+        onReleased: (m) => {
+            const dx = m.x - startX, dy = m.y - startY
+            const pg = widgetArea.pages
+            if (Math.abs(dx) > Math.max(80, width * 0.08) && Math.abs(dx) > Math.abs(dy) * 1.5) {
+                if (pg && pg.setCurrent) pg.setCurrent(pg.current + (dx < 0 ? 1 : -1))
+                return
+            }
+            if (Math.hypot(dx, dy) > 14 * Theme.uiScale) return
+            // 選んでいるときの 1 回目は、選択を外すだけにする
+            if (widgetArea.selection.length > 0) { if (!widgetArea.multiSelect) widgetArea.clearSelection(); return }
+            const cell = { col: Math.floor(m.x / widgetArea.cellW), row: Math.floor(m.y / widgetArea.cellH) }
+            if (!widgetArea.overlaps(cell.col, cell.row, 1, 1, "")) widgetArea.pickerRequested(cell)
+        }
+    }
+
     // ---------------------------------------------------------------- ウィジェット
     Repeater {
         id: rep
@@ -769,7 +888,7 @@ Item {
             anchors.horizontalCenter: parent.horizontalCenter
             selected: true
             text: "ウィジェットを追加"
-            onClicked: widgetArea.pickerRequested()
+            onClicked: widgetArea.pickerRequested(null)
         }
     }
 }

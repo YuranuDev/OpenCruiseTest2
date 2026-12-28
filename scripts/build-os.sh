@@ -353,7 +353,7 @@ ask_licenses() {
         [ "$ACCEPT_LICENSES" -eq 1 ] && { FFMPEG_OK=yes; return 0; }
         die "OpenH264(H.264)のライセンス区分(commercial)の受け入れが要ります。--accept-licenses を付けるか、ウィザードで答えてください。"
     fi
-    ui_yesno "ライセンス" "OpenCruise は H.264 の映像のデコードに OpenH264 を使います。Yocto では OpenH264 は「commercial」(特許などの配慮が要る)に分類され、受け入れないとビルドできません。\n\nイメージを配布・販売する場合は、H.264 などの特許の扱いを自分で確認してください。\n\n受け入れますか?" no \
+    ui_yesno "ライセンス" "OpenCruise は H.264 の映像のデコードに OpenH264 を使います。Yocto では OpenH264 は「commercial」(特許などの配慮が要る)に分類され、受け入れないとビルドできません。\n\n録画に入れる音(AAC)の fdk-aac も同じ区分です。\n\nイメージを配布・販売する場合は、H.264・AAC などの特許の扱いを自分で確認してください。\n\n受け入れますか?" no \
         && FFMPEG_OK=yes || die "OpenH264 を受け入れないとアプリをビルドできません。やめました。"
 }
 

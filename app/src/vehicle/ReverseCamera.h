@@ -37,6 +37,7 @@
 #include <QThread>
 #include <QStringList>
 #include <QTimer>
+#include <QVariantMap>
 #include <QVideoSink>
 
 namespace opencruise {
@@ -67,14 +68,18 @@ class ReverseCamera : public QObject {
     Q_PROPERTY(QString missingDevice READ missingDevice NOTIFY devicesChanged)
     /** 左右反転して映す */
     Q_PROPERTY(bool mirror READ mirror WRITE setMirror NOTIFY settingsChanged)
-    /** ガイド線(距離の目安)を出す */
+    /** アシスト線(距離の目安)を出す */
     Q_PROPERTY(bool guides READ guides WRITE setGuides NOTIFY settingsChanged)
-    /** ガイド線の奥行き感(0〜100。0 = 平行、大きいほど奥で強くすぼまる。標準 50) */
-    Q_PROPERTY(int guideDepth READ guideDepth WRITE setGuideDepth NOTIFY settingsChanged)
-    /** ガイド線の幅(50〜150 %。標準 100) */
-    Q_PROPERTY(int guideWidth READ guideWidth WRITE setGuideWidth NOTIFY settingsChanged)
-    /** ガイド線の長さ(50〜150 %。標準 100) */
-    Q_PROPERTY(int guideLength READ guideLength WRITE setGuideLength NOTIFY settingsChanged)
+    /**
+     * アシスト線の合わせ方。{ quad, markWidth, near, far, carWidth, maxDist, overhang, adjusted }
+     *  quad: 地面の目印の 4 つの角の、映像の中での位置(映像全体を 0..1。手前左 x,y・手前右・奥右・奥左 の順の 8 個)
+     *  markWidth / near / far: 目印の実際の幅と、バンパーから手前・奥までの距離 [m](この 2 つの対応から射影変換を求める)
+     *  carWidth: 線の幅(車幅)/ maxDist: 線を引く距離 / overhang: 後輪の車軸からバンパーまで [m]
+     *  adjusted: 手で合わせたか(false なら、距離は目安)
+     */
+    Q_PROPERTY(QVariantMap guide READ guide NOTIFY guideChanged)
+    /** アシスト線を舵角に合わせて曲げるか */
+    Q_PROPERTY(bool guideSteer READ guideSteer WRITE setGuideSteer NOTIFY settingsChanged)
     /** 画面を埋める(はみ出しは切る)。false なら全体を表示(余りは黒) */
     Q_PROPERTY(bool fill READ fill WRITE setFill NOTIFY settingsChanged)
     /** 常にカメラを動かしておき、すぐに映す */
@@ -111,12 +116,9 @@ public:
     void setMirror(bool on);
     bool guides() const { return guides_; }
     void setGuides(bool on);
-    int guideDepth() const { return guideDepth_; }
-    void setGuideDepth(int v);
-    int guideWidth() const { return guideWidth_; }
-    void setGuideWidth(int v);
-    int guideLength() const { return guideLength_; }
-    void setGuideLength(int v);
+    QVariantMap guide() const { return guide_; }
+    bool guideSteer() const { return guideSteer_; }
+    void setGuideSteer(bool on);
     bool fill() const { return fill_; }
     void setFill(bool on);
     bool keepWarm() const { return keepWarm_; }
@@ -134,8 +136,16 @@ public:
     Q_INVOKABLE void setPreview(bool on);
     /** @brief 今のバックの間だけ映像を閉じる(次にバックへ入れたらまた出す)。確認中ならやめる。 */
     Q_INVOKABLE void dismiss();
-    /** @brief ガイド線の形(奥行き・幅・長さ)を標準に戻す。 */
-    Q_INVOKABLE void resetGuideShape();
+    /** @brief アシスト線の長さの値(quad 以外)を変えて保存する。 */
+    Q_INVOKABLE void setGuideValue(const QString &key, double value);
+    /** @brief 目印の 4 つの角(8 個の数)を変える。store が false の間(ドラッグ中)は保存しない。 */
+    Q_INVOKABLE void setGuideQuad(const QVariantList &quad, bool store);
+    /** @brief 合わせ方を丸ごと入れ替える(調整を「やめる」とき、始める前の guide へ戻す)。 */
+    Q_INVOKABLE void restoreGuide(const QVariantMap &guide);
+    /** @brief 映像を出して、アシスト線を合わせる画面を開く(設定画面から)。 */
+    Q_INVOKABLE void openAdjust() { setPreview(true); emit adjustRequested(); }
+    /** @brief アシスト線を標準の形に戻す。 */
+    Q_INVOKABLE void resetGuide();
     /** @brief カメラの一覧を読み直す。 */
     Q_INVOKABLE void refreshDevices();
 
@@ -146,6 +156,8 @@ public slots:
 signals:
     void reverseChanged();
     void settingsChanged();
+    void guideChanged();
+    void adjustRequested();
     void shownChanged();
     void devicesChanged();
     void cameraStateChanged();
@@ -153,6 +165,7 @@ signals:
 
 private:
     void save(const QString &key, const QVariant &value);
+    void saveGuide();
     void updateReverse();
     void updateShown();
     void updateCamera();       // 起動・停止を予約する(重い処理を、画面を出した後・戻した後に回す)
@@ -181,9 +194,8 @@ private:
     QString deviceName_;            // 保存してある機器の名前(見つからないときの表示用)
     bool mirror_ = false;
     bool guides_ = true;
-    int guideDepth_ = 50;
-    int guideWidth_ = 100;
-    int guideLength_ = 100;
+    QVariantMap guide_;
+    bool guideSteer_ = true;
     bool fill_ = false;
     bool keepWarm_ = false;
 

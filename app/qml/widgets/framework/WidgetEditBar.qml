@@ -1,4 +1,7 @@
-// 編集モードの上部パネル。上段で編集対象を切り替え、下段に対象ごとの操作をまとめる。
+// 編集モードの操作バー。画面の下(初期画面ではナビバーの場所)に出し、ウィジェットには重ねない。
+//  - ウィジェット(panelMode "widgets"): 大きなボタンを 1 列に並べる。何も選んでいないときは追加・元に戻す・透け方・飾りなど、
+//    選んでいるときは設定・複製・移動・削除などに入れ替わる。「移動」を押すと、移す先のページのボタンになる
+//  - 飾り・テーマ・壁紙: 左端の「戻る」と、対象ごとの操作の列(入りきらないときは横に動かせる)
 import QtQuick
 import QtQuick.Controls
 import OpenCruise
@@ -9,35 +12,27 @@ Item {
     property Item pages: null
     property string panelMode: "widgets"     // widgets / decor / theme / wallpaper
     property bool editNight: Theme.night      // テーマ・壁紙・飾りの編集先兼プレビュー。編集終了で実際のライト状態に戻る
-    property bool expanded: true              // 上のグリッドを見たいときは折りたたみ、左上のボタンから戻せる
+    property EditHistory history: null        // 元に戻す・やり直す
+    property string editLook: "half"          // ウィジェットの見せ方("half" 半透明 / "frame" 枠だけ / "normal" 普通)
+    property bool multiSelect: false          // 続けて選ぶ
+    signal editLookRequested(string look)
+    signal multiSelectRequested(bool on)
     signal panelModeRequested(string mode)
     signal addRequested()
     signal settingsRequested(var entries)
-    signal doneRequested()
     signal addDecorRequested()
-    property bool canUndo: false
+    property bool canUndo: false              // 飾りの画像の「元に戻す」
     signal undoRequested()
 
     readonly property real unit: Theme.uiScale
     readonly property int actionHeight: Math.max(38, Math.round(48 * unit))
-    readonly property bool decorMode: panelMode === "decor"
     readonly property int selCount: pages ? pages.selectedEntries().length : (area ? area.selection.length : 0)
     readonly property int selPages: pages ? pages.selectedPageCount() : 1
     readonly property int pageSelCount: area ? area.selection.length : 0
     readonly property int widgetCount: area ? area.count : 0
+    property bool movePicking: false          // 「移動」を押して、移す先のページを選んでいる間
     readonly property int allWidgetCount: pages ? pages.widgetTotal() : widgetCount
     readonly property var profile: editNight ? themeSettings.nightProfile : themeSettings.dayProfile
-    readonly property var themeModes: [
-        { mode: "widgets", label: "ウィジェット", icon: "widgets" },
-        { mode: "decor", label: "飾り", icon: "image" },
-        { mode: "theme", label: "テーマ", icon: "palette" },
-        { mode: "wallpaper", label: "壁紙", icon: "wallpaper" }
-    ]
-    readonly property var aaModes: [
-        { mode: "widgets", label: "ウィジェット", icon: "widgets" },
-        { mode: "theme", label: "テーマ", icon: "palette" },
-        { mode: "wallpaper", label: "壁紙", icon: "wallpaper" }
-    ]
     readonly property var backgroundKinds: [
         { label: "テーマに合わせる", value: "auto" },
         { label: "無地", value: "none" },
@@ -80,9 +75,9 @@ Item {
 
     property bool confirmDelete: false
     property real confirmAt: 0
-    onSelCountChanged: confirmDelete = false
-    onVisibleChanged: confirmDelete = false
-    onPanelModeChanged: if (panelMode === "wallpaper") themeSettings.refreshBackgroundImages()
+    onSelCountChanged: { confirmDelete = false; if (selCount === 0) movePicking = false }
+    onVisibleChanged: { confirmDelete = false; movePicking = false }
+    onPanelModeChanged: { movePicking = false; if (panelMode === "wallpaper") themeSettings.refreshBackgroundImages() }
     Timer { id: confirmTimer; interval: 3000; onTriggered: root.confirmDelete = false }
 
     component BarButton: Rectangle {
@@ -136,114 +131,178 @@ Item {
         }
     }
 
-    Rectangle {
-        visible: root.expanded
-        anchors.fill: parent
-        anchors.margins: -4 * root.unit
-        radius: 24 * root.unit
-        color: Theme.mix(Theme.panel, Theme.accent, 0.06)
-        border.color: Theme.mix(Theme.panelBorder, Theme.accent, 0.5)
-        opacity: root.decorMode ? 0.3 : 1
-        Behavior on opacity { NumberAnimation { duration: 180 } }
+    // ---- ウィジェットの操作: 大きなボタンの列 ----
+    // 並べるボタン。{ id, icon, text, on(強調), danger, off(今は押せない) }
+    readonly property var tiles: {
+        const h = root.history
+        const undo = { id: "undo", icon: "undo", text: "元に戻す", off: !h || !h.canUndo }
+        const redo = { id: "redo", icon: "redo", text: "やり直す", off: !h || !h.canRedo }
+        const look = { id: "look", icon: editLook === "normal" ? "visibility" : editLook === "half" ? "opacity" : "crop_free",
+                       text: editLook === "normal" ? "普通" : editLook === "half" ? "半透明" : "枠だけ" }
+        const multi = { id: "multi", icon: "library_add_check", text: "複数選択", on: multiSelect }
+        const all = { id: "all", icon: "select_all", text: "すべて選択", off: widgetCount === 0 || pageSelCount >= widgetCount }
+        if (movePicking && pages) {
+            const list = [{ id: "moveBack", icon: "arrow_back", text: "やめる" }]
+            for (let i = 0; i < pages.count; ++i)
+                list.push({ id: "page", page: i, icon: "web_stories", text: pages.names[i] || "", off: i === pages.current && selPages === 1 })
+            if (pages.count < pages.maxPages) list.push({ id: "newPage", icon: "add", text: "新しいページ" })
+            return list
+        }
+        if (selCount > 0) {
+            const list = [{ id: "settings", icon: "tune", text: selCount > 1 ? "まとめて設定" : "設定", on: true },
+                          { id: "copy", icon: "content_copy", text: "複製" }]
+            if (pages) list.push({ id: "move", icon: "drive_file_move", text: "移動" })
+            list.push({ id: "delete", icon: "delete", text: confirmDelete ? "もう一度で削除" : "削除", danger: true, on: confirmDelete })
+            return list.concat([undo, redo, look, multi], multiSelect ? [all] : [],
+                               [{ id: "clear", icon: "deselect", text: "選択解除" }])
+        }
+        const list = [{ id: "add", icon: "add", text: "追加", on: true }, undo, redo, look, multi]
+        if (multiSelect) {
+            list.push(all)
+            if (pages && pages.count > 1) list.push({ id: "allPages", icon: "library_add_check", text: "全ページ選択", off: allWidgetCount === 0 })
+            return list
+        }
+        if (pages) list.push({ id: "decor", icon: "image", text: "飾り" })
+        return list.concat([{ id: "theme", icon: "palette", text: "テーマ" }, { id: "wallpaper", icon: "wallpaper", text: "壁紙" }])
+    }
+    function reportLeft(left, what) {
+        if (left > 0) notifications.show("空きがありません", left + " 個は、置ける場所が無いため" + what + "できませんでした", 2, "widgets")
+    }
+    function run(t) {
+        if (t.id !== "delete") confirmDelete = false
+        switch (t.id) {
+        case "add": addRequested(); break
+        case "undo": history.undo(); break
+        case "redo": history.redo(); break
+        case "look": editLookRequested(editLook === "half" ? "frame" : editLook === "frame" ? "normal" : "half"); break
+        case "multi": multiSelectRequested(!multiSelect); break
+        case "all": if (area) area.selectAll(); break
+        case "allPages": pages.selectAllPages(); break
+        case "clear": if (pages) pages.clearAllSelection(); else area.clearSelection(); break
+        case "settings": settingsRequested(selectedEntries()); break
+        case "copy": {
+            // 選んだページごとに複製する
+            const areas = []
+            for (const e of selectedEntries()) if (areas.indexOf(e.area) < 0) areas.push(e.area)
+            let left = 0
+            for (const a of areas) left += a.duplicateSelected()
+            reportLeft(left, "複製")
+            break
+        }
+        case "move": movePicking = true; break
+        case "moveBack": movePicking = false; break
+        case "page": movePicking = false; reportLeft(pages.moveSelectedTo(t.page), "移動"); break
+        case "newPage": {
+            movePicking = false
+            const list = selectedEntries()       // addPage() でページが変わっても選択は残る
+            if (list.length > 0 && pages.addPage()) reportLeft(pages.moveSelectedTo(pages.count - 1), "移動")
+            break
+        }
+        case "delete":
+            if (!confirmDelete) { confirmDelete = true; confirmAt = Date.now(); confirmTimer.restart(); return }
+            if (Date.now() - confirmAt < 400) return
+            confirmTimer.stop()
+            confirmDelete = false
+            if (pages) pages.removeAllSelected()
+            else if (area) area.removeSelected()
+            break
+        default: panelModeRequested(t.id)   // 飾り・テーマ・壁紙
+        }
     }
 
-    // 上段は編集対象だけを選ぶ。編集操作は下段へ分け、ボタン同士が詰まらないようにする。
-    Item {
-        id: headerRow
-        anchors { top: parent.top; left: parent.left; right: parent.right; topMargin: 4 * root.unit
-                  leftMargin: 10 * root.unit; rightMargin: 10 * root.unit }
-        height: root.expanded ? root.actionHeight
-                              : Math.max(30, Math.min(root.actionHeight, root.height - 8 * root.unit))
-
-        Row {
-            id: sectionLabel
-            visible: root.expanded
-            anchors { left: parent.left; verticalCenter: parent.verticalCenter }
-            spacing: 7 * root.unit
+    component DockTile: Panel {
+        id: tile
+        property var info: ({})
+        readonly property bool off: info.off === true
+        readonly property bool on: info.on === true
+        readonly property color toneColor: info.danger === true ? Theme.error : Theme.accent
+        readonly property real u: Math.min(height / 108, width / 104)
+        signal clicked()
+        opacity: off ? 0.4 : 1
+        radius: Theme.radius + 6
+        tint: toneColor
+        tintAmount: tileMouse.pressed ? 0.4 : (on ? 0.24 : 0)
+        border.width: tileMouse.pressed || on ? 2 : 1
+        border.color: tileMouse.pressed || on || info.danger === true ? toneColor : Theme.panelBorder
+        scale: tileMouse.pressed ? 0.97 : 1
+        Behavior on scale { NumberAnimation { duration: 90; easing.type: Easing.OutCubic } }
+        Column {
+            anchors.centerIn: parent
+            width: parent.width - 8
+            spacing: 2 * tile.u
             MaterialIcon {
-                anchors.verticalCenter: parent.verticalCenter
-                name: "edit"
-                size: Math.max(22, Math.round(headerRow.height * 0.55))
-                color: Theme.accent
+                anchors.horizontalCenter: parent.horizontalCenter
+                name: tile.info.icon || ""
+                size: Math.round(38 * tile.u)
+                color: tile.toneColor
             }
             Text {
-                anchors.verticalCenter: parent.verticalCenter
-                text: "編集"
+                width: parent.width
+                horizontalAlignment: Text.AlignHCenter
                 font.family: Theme.fontFamily
-                font.pixelSize: Math.max(16, Math.round(headerRow.height * 0.38))
+                font.pixelSize: Math.max(12, Math.round(19 * tile.u))
+                fontSizeMode: Text.HorizontalFit
+                minimumPixelSize: 11
                 font.bold: true
                 color: Theme.textPrimary
+                elide: Text.ElideRight
+                text: tile.info.text || ""
             }
         }
+        MouseArea { id: tileMouse; anchors.fill: parent; enabled: !tile.off; onClicked: tile.clicked() }
+    }
 
-        BarButton {
-            id: doneButton
-            anchors { right: parent.right; verticalCenter: parent.verticalCenter }
-            visible: root.expanded
-            tone: "accent"
-            icon: "check"
-            text: "完了"
-            onClicked: root.doneRequested()
-        }
+    // バーの場所のタッチは、下の画面へ通さない
+    MouseArea { anchors.fill: parent }
 
-        BarButton {
-            id: collapseButton
-            anchors { right: doneButton.left; rightMargin: 8 * root.unit; verticalCenter: parent.verticalCenter }
-            visible: root.expanded
-            icon: "expand_less"
-            text: "折りたたむ"
-            onClicked: root.expanded = false
-        }
-
-        BarButton {
-            id: revealButton
-            anchors { left: parent.left; verticalCenter: parent.verticalCenter }
-            visible: !root.expanded
-            buttonHeight: Math.max(30, headerRow.height - 4 * root.unit)
-            tone: "accent"
-            icon: "expand_more"
-            text: "編集バーを表示"
-            onClicked: root.expanded = true
-        }
-
-        Flickable {
-            id: modeViewport
-            anchors { left: sectionLabel.right; right: collapseButton.left; verticalCenter: parent.verticalCenter
-                      leftMargin: 10 * root.unit; rightMargin: 10 * root.unit }
-            visible: root.expanded
-            height: parent.height
-            clip: true
-            contentWidth: modeRow.implicitWidth
-            contentHeight: height
-            flickableDirection: Flickable.HorizontalFlick
-            boundsBehavior: Flickable.StopAtBounds
-            interactive: contentWidth > width
-            Row {
-                id: modeRow
-                height: modeViewport.height
-                spacing: 7 * root.unit
-                Repeater {
-                    model: root.pages ? root.themeModes : root.aaModes
-                    BarButton {
-                        required property var modelData
-                        icon: modelData.icon
-                        text: modelData.label
-                        tone: root.panelMode === modelData.mode ? "accent" : "normal"
-                        onClicked: root.panelModeRequested(modelData.mode)
-                    }
-                }
+    Flickable {
+        id: tileView
+        visible: root.panelMode === "widgets"
+        anchors.fill: parent
+        clip: true
+        readonly property real gap: 8 * root.unit
+        readonly property real cellW: Math.max(84 * root.unit, (width - gap * (root.tiles.length - 1)) / Math.max(1, root.tiles.length))
+        contentWidth: root.tiles.length * (cellW + gap) - gap
+        contentHeight: height
+        flickableDirection: Flickable.HorizontalFlick
+        boundsBehavior: Flickable.StopAtBounds
+        interactive: contentWidth > width + 1
+        Repeater {
+            model: root.tiles.length   // 数だけを渡す(中身が変わっても、押しているボタンを作り直さない)
+            DockTile {
+                required property int index
+                info: root.tiles[index] || ({})
+                x: index * (tileView.cellW + tileView.gap)
+                width: tileView.cellW
+                height: tileView.height
+                onClicked: root.run(info)
             }
         }
     }
 
-    // 下段だけを横スクロール可能にする。操作群は用途ごとに並べ、狭い画面でも重ならない。
+    // ---- 飾り・テーマ・壁紙: 「戻る」と操作の列 ----
+    Panel {
+        visible: root.panelMode !== "widgets"
+        anchors { left: backTile.right; right: parent.right; top: parent.top; bottom: parent.bottom; leftMargin: 8 * root.unit }
+        radius: Theme.radius + 6
+        border.color: Theme.panelBorder
+    }
+    DockTile {
+        id: backTile
+        visible: root.panelMode !== "widgets"
+        width: Math.max(84 * root.unit, 110 * root.unit)
+        height: parent.height
+        info: ({ icon: "arrow_back", text: "戻る" })
+        onClicked: root.panelModeRequested("widgets")
+    }
+
+    // 操作群は用途ごとに並べ、狭い画面では横に動かせる
     Flickable {
         id: controlsViewport
-        anchors { left: parent.left; right: parent.right; top: headerRow.bottom; bottom: parent.bottom
-                  leftMargin: 10 * root.unit; rightMargin: 10 * root.unit
-                  topMargin: 4 * root.unit; bottomMargin: 5 * root.unit }
+        anchors { left: backTile.right; right: parent.right; top: parent.top; bottom: parent.bottom
+                  leftMargin: 24 * root.unit; rightMargin: 16 * root.unit }
         clip: true
-        visible: root.expanded
+        visible: root.panelMode !== "widgets"
         contentWidth: controlsRow.implicitWidth
         contentHeight: height
         flickableDirection: Flickable.HorizontalFlick
@@ -264,104 +323,6 @@ Item {
                 color: Theme.accent
                 text: "プレビュー: " + (root.editNight ? "夜" : "昼")
                       + " ・ 実ライト: " + (androidAuto.nightActive ? "ON" : "OFF")
-            }
-
-            // ウィジェット配置・選択
-            Row {
-                id: widgetControls
-                visible: root.panelMode === "widgets"
-                width: visible ? implicitWidth : 0
-                height: root.actionHeight
-                anchors.verticalCenter: parent.verticalCenter
-                spacing: 8 * root.unit
-                BarButton {
-                    visible: root.pages !== null && root.pages.count > 1
-                    icon: "chevron_left"
-                    buttonEnabled: root.pages && root.pages.current > 0
-                    onClicked: if (root.pages && root.pages.current > 0) root.pages.setCurrent(root.pages.current - 1)
-                }
-                Text {
-                    visible: root.pages !== null && root.pages.count > 1
-                    anchors.verticalCenter: parent.verticalCenter
-                    font.family: Theme.fontFamily
-                    font.pixelSize: Math.max(15, 17 * root.unit)
-                    color: Theme.textSecondary
-                    text: root.pages ? (root.pages.names[root.pages.current] || "") + "  " + (root.pages.current + 1) + " / " + root.pages.count : ""
-                }
-                BarButton {
-                    visible: root.pages !== null && root.pages.count > 1
-                    icon: "chevron_right"
-                    buttonEnabled: root.pages && root.pages.current < root.pages.count - 1
-                    onClicked: if (root.pages && root.pages.current < root.pages.count - 1) root.pages.setCurrent(root.pages.current + 1)
-                }
-                Rectangle { visible: root.pages !== null && root.pages.count > 1; width: 1; height: parent.height * 0.65; anchors.verticalCenter: parent.verticalCenter; color: Theme.panelBorder }
-                Text {
-                    visible: root.selCount === 0
-                    anchors.verticalCenter: parent.verticalCenter
-                    font.family: Theme.fontFamily
-                    font.pixelSize: Math.max(14, 16 * root.unit)
-                    color: Theme.textSecondary
-                    text: "タップで選択 ・ ドラッグで移動"
-                }
-                Text {
-                    visible: root.selCount > 0
-                    anchors.verticalCenter: parent.verticalCenter
-                    font.family: Theme.fontFamily
-                    font.pixelSize: Math.max(15, 17 * root.unit)
-                    font.bold: true
-                    color: Theme.accent
-                    text: root.selCount + " 個選択中" + (root.selPages > 1 ? " (" + root.selPages + " ページ)" : "")
-                }
-                BarButton {
-                    visible: root.selCount > 0
-                    icon: "tune"
-                    text: "まとめて設定"
-                    onClicked: { root.confirmDelete = false; root.settingsRequested(root.selectedEntries()) }
-                }
-                BarButton {
-                    visible: root.selCount > 0
-                    icon: "delete"
-                    tone: root.confirmDelete ? "dangerSolid" : "danger"
-                    text: root.confirmDelete ? "もう一度押すと " + root.selCount + " 個を削除" : "削除"
-                    onClicked: {
-                        if (!root.confirmDelete) {
-                            root.confirmDelete = true
-                            root.confirmAt = Date.now()
-                            confirmTimer.restart()
-                            return
-                        }
-                        if (Date.now() - root.confirmAt < 400) return
-                        confirmTimer.stop()
-                        root.confirmDelete = false
-                        if (root.pages) root.pages.removeAllSelected()
-                        else if (root.area) root.area.removeSelected()
-                    }
-                }
-                BarButton {
-                    visible: root.selCount > 0
-                    icon: "deselect"
-                    text: "選択を解除"
-                    onClicked: root.pages ? root.pages.clearAllSelection() : root.area.clearSelection()
-                }
-                Rectangle { visible: root.selCount > 0; width: 1; height: parent.height * 0.65; anchors.verticalCenter: parent.verticalCenter; color: Theme.panelBorder }
-                BarButton {
-                    visible: root.widgetCount > 0 && root.pageSelCount < root.widgetCount
-                    icon: "select_all"
-                    text: root.pages && root.pages.count > 1 ? "このページを選択" : "すべて選択"
-                    onClicked: if (root.area) root.area.selectAll()
-                }
-                BarButton {
-                    visible: root.pages !== null && root.pages.count > 1 && root.allWidgetCount > 0 && root.selCount < root.allWidgetCount
-                    icon: "library_add_check"
-                    text: "全ページを選択"
-                    onClicked: root.pages.selectAllPages()
-                }
-                BarButton {
-                    tone: "accent"
-                    icon: "add"
-                    text: "ウィジェットを追加"
-                    onClicked: root.addRequested()
-                }
             }
 
             // 飾り画像の配置。時間帯の切り替えは表示中の時刻と無関係に選べる。
@@ -516,9 +477,9 @@ Item {
 
     Rectangle {
         id: scrollTrack
-        visible: root.expanded && controlsViewport.contentWidth > controlsViewport.width
+        visible: controlsViewport.visible && controlsViewport.contentWidth > controlsViewport.width
         x: controlsViewport.x
-        y: controlsViewport.y + controlsViewport.height - height
+        y: controlsViewport.y + controlsViewport.height - height - 6 * root.unit
         width: controlsViewport.width
         height: 3 * root.unit
         radius: height / 2

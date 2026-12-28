@@ -8,7 +8,7 @@
 //    以前の形式(version 1 = 1 ページ分の widgets)は、1 ページ目として読み込む
 //    未保存のときは「ページ 1(初期配置)+ ページ 2(空)」で始める
 //  - 外からは currentArea(追加パネル・設定ダイアログの対象)と、addPage / removePage / renamePage / movePage /
-//    setCurrent / resetAll、settingsRequested(area, wid) / pickerRequested() を使う
+//    setCurrent / resetAll、settingsRequested(area, wid) / pickerRequested(cell) を使う
 import QtQuick
 import OpenCruise
 
@@ -29,7 +29,12 @@ Item {
     property bool decorationNight: Theme.night
     // true の間は全ページで昼夜の飾りを共有する
     property bool decorationsSame: false
-    readonly property Item currentArea: rep.count > current ? rep.itemAt(current) : null
+    // itemAt() は束縛に通知しない。画面は起動時に少しずつ(非同期で)作るので、数(rep.count)が増えた時点ではまだ null で、
+    // そのまま null が残っていた(起動時に開いていたページだけ、追加パネルのタイルを押しても何も起きなかった)。
+    // できあがり・取り外しのたびに areaRevision を増やして読み直す
+    // (「areaRevision;」と読むだけの文は QML のコンパイラが消すことがあるので、式の中で使う)
+    property int areaRevision: 0
+    readonly property Item currentArea: areaRevision >= 0 && rep.count > current ? rep.itemAt(current) : null
     // 編集モード(全ページ共通)。選択はページごとに持つが、ページを移っても外さない(ページをまたいで選べる)
     property bool editMode: false
     // 飾りの画像(DecorationStore)と、その座標の基準(画面。LauncherScreen)。ウィジェットのパネルの上に出す画像に使う
@@ -73,6 +78,7 @@ Item {
         for (let i = 0; i < rep.count; ++i) { const a = rep.itemAt(i); if (a) n += a.count }
         return n
     }
+    readonly property int selectionCount: selectedEntries().length
     function clearAllSelection() {
         for (let i = 0; i < rep.count; ++i) { const a = rep.itemAt(i); if (a) a.clearSelection() }
     }
@@ -83,8 +89,96 @@ Item {
         for (let i = 0; i < rep.count; ++i) { const a = rep.itemAt(i); if (a) a.removeSelected() }
     }
 
+    // 編集中のウィジェットの見せ方("normal" 普通 / "half" 半透明 / "frame" 枠だけ)
+    property string editLook: "half"
+    // 続けて選べるか(false ならタップで選び直す)
+    property bool multiSelect: false
+
     signal settingsRequested(Item area, string wid)
-    signal pickerRequested()
+    signal pickerRequested(var cell)   // cell: 押した空きマス { col, row }(ボタンから開いたときは null)
+
+    // ---- 元に戻す・やり直す(編集モードの間だけ) ----
+    readonly property alias history: editHistory
+    EditHistory {
+        id: editHistory
+        capture: function() { return root.snapshot() }
+        restore: function(s) { root.restoreSnapshot(s) }
+    }
+    function snapshot() {
+        const list = []
+        for (let i = 0; i < pageModel.count; ++i) {
+            const pg = pageModel.get(i)
+            const a = rep.itemAt(i)
+            list.push({ pid: pg.pid, name: pg.name, widgets: a ? a.layoutList() : store[pg.pid], decor: null })
+        }
+        // 飾りの画像には専用の「元に戻す」があるので、ページごと消したときに戻す分だけを持つ
+        for (const p of list) p.decor = decorStore[p.pid] || null
+        return { pages: list }
+    }
+    function restoreSnapshot(s) {
+        let same = s.pages.length === pageModel.count
+        for (let i = 0; same && i < s.pages.length; ++i) same = pageModel.get(i).pid === s.pages[i].pid
+        if (same) {
+            // ページの並びは同じ: 変わったところだけを動かす(画面を作り直さない)
+            let changedPage = -1
+            for (let i = 0; i < s.pages.length; ++i) {
+                const p = s.pages[i]
+                pageModel.setProperty(i, "name", p.name)
+                const a = rep.itemAt(i)
+                if (!a || JSON.stringify(a.layoutList()) === JSON.stringify(p.widgets)) continue
+                a.applyLayout(p.widgets)
+                store[p.pid] = p.widgets
+                if (changedPage < 0 || i === current) changedPage = i
+            }
+            if (changedPage >= 0) current = changedPage   // 戻した所が見えるように、そのページへ移る
+        } else {
+            const cur = pageModel.count > current ? pageModel.get(current).pid : ""
+            const st = {}, dst = {}
+            let index = -1
+            for (let i = 0; i < s.pages.length; ++i) {
+                const p = s.pages[i]
+                st[p.pid] = p.widgets
+                dst[p.pid] = decorStore[p.pid] || p.decor || { day: [], night: [] }
+                if (p.pid === cur) index = i
+            }
+            pageModel.clear()
+            store = st
+            decorStore = dst
+            current = index >= 0 ? index : Math.max(0, Math.min(s.pages.length - 1, current))
+            for (const p of s.pages) pageModel.append({ pid: p.pid, name: p.name })
+            decorRevision++
+        }
+        refreshNames()
+        persist()
+    }
+    onEditModeChanged: if (!editMode) multiSelect = false
+
+    // ---- 空きのあるページを探す・ページをまたいだ移動 ----
+    // type のウィジェットを置ける、今以外のページの番号(無ければ -1)
+    function pageWithRoom(type) {
+        for (let i = 0; i < rep.count; ++i) {
+            const a = rep.itemAt(i)
+            if (i !== current && a && a.canAdd(type)) return i
+        }
+        return -1
+    }
+    // 選んだウィジェットを index 番目のページへ移す。入らなかった数を返す
+    function moveSelectedTo(index) {
+        const target = rep.itemAt(index)
+        if (!target) return 0
+        let left = 0
+        const moved = []
+        for (const e of selectedEntries()) {
+            if (e.area === target) continue
+            const wid = target.insertCopy(e.area.itemData(e.wid))
+            if (wid === "") { left++; continue }
+            e.area.takeOut(e.wid)
+            moved.push(wid)
+        }
+        // 移せたら、移した先のページで選び直す(移せなかったものは選んだまま)
+        if (moved.length > 0) { target.selection = moved; setCurrent(index) }
+        return left
+    }
 
     clip: true
 
@@ -211,10 +305,11 @@ Item {
         if (index < 0 || index >= pageModel.count) return []
         return store[pageModel.get(index).pid]
     }
-    function savePage(index, list) {
+    function savePage(index, list, tag) {
         if (index < 0 || index >= pageModel.count) return
         store[pageModel.get(index).pid] = list
         persist()
+        editHistory.note(tag)
     }
 
     // ---- ページの操作 ----
@@ -241,6 +336,7 @@ Item {
         refreshNames()
         current = pageModel.count - 1
         persist()
+        editHistory.note("")
         return true
     }
     function removePage(index) {
@@ -254,6 +350,7 @@ Item {
         refreshNames()
         persist()
         decorRevision++
+        editHistory.note("")
         return true
     }
     function renamePage(index, name) {
@@ -263,6 +360,7 @@ Item {
         pageModel.setProperty(index, "name", name)
         refreshNames()
         persist()
+        editHistory.note("")
     }
     // dir: -1 で左へ、+1 で右へ
     function movePage(index, dir) {
@@ -274,6 +372,7 @@ Item {
         refreshNames()
         persist()
         decorRevision++
+        editHistory.note("")
     }
     function resetAll() {
         // 飾りの画像はウィジェットの配置とは別なので、1 ページ目に置いていたものは残す
@@ -292,6 +391,7 @@ Item {
             persist()
             decorRevision++
         }
+        editHistory.note("")
     }
     // そのページに警告中のウィジェットがあるか(タブ用)
     function pageAlarm(index) {
@@ -325,6 +425,8 @@ Item {
         Repeater {
             id: rep
             model: pageModel
+            onItemAdded: root.areaRevision++
+            onItemRemoved: root.areaRevision++
             WidgetArea {
                 id: pageArea
                 required property int index
@@ -334,6 +436,8 @@ Item {
                 pages: root
                 pageIndex: index
                 editMode: root.editMode
+                editLook: root.editLook
+                multiSelect: root.multiSelect
                 showEmptyState: root.showEmptyState
                 decorSource: root.decorSource
                 decorOx: root.originInRoot.x + root.slideX + x
@@ -341,7 +445,7 @@ Item {
                 // 隠れているページは描画しない(切り替えのアニメーション中は、両隣も描く)
                 visible: index === root.current || (slideAnim.running && Math.abs(index - root.current) <= 1)
                 onSettingsRequested: (wid) => root.settingsRequested(pageArea, wid)
-                onPickerRequested: root.pickerRequested()
+                onPickerRequested: (cell) => root.pickerRequested(cell)
                 // ページを並び替えて index が変わっても、読み直さずにそのまま使う(保存先の index だけ変わる)
             }
         }

@@ -8,12 +8,15 @@
 #include "core/Log.h"
 
 #include <QCameraFormat>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QSettings>
 #include <QVariant>
 #include <QVideoFrame>
 #include <QVideoSink>
 
 #include <algorithm>
+#include <cmath>
 
 namespace opencruise {
 
@@ -52,6 +55,48 @@ QCameraFormat chooseFormat(const QCameraDevice &device) {
     }
     return best;
 }
+
+// アシスト線の標準の形(手前 0.5 m・奥 2.5 m に、車幅と同じ幅の目印があるとした見え方)
+QVariantMap defaultGuide(int depth = 50, int width = 100, int length = 100) {
+    const double yNear = 0.97;
+    const double yFar = std::max(0.12, yNear - 0.55 * length / 100.0);
+    const double halfNear = 0.33 * width / 100.0;
+    const double halfFar = std::max(0.03, halfNear - 0.34 * depth / 100.0);
+    return {{QStringLiteral("quad"), QVariantList{0.5 - halfNear, yNear, 0.5 + halfNear, yNear, 0.5 + halfFar, yFar, 0.5 - halfFar, yFar}},
+            {QStringLiteral("markWidth"), 1.5}, {QStringLiteral("near"), 0.5}, {QStringLiteral("far"), 2.5},
+            {QStringLiteral("carWidth"), 1.5}, {QStringLiteral("maxDist"), 2.5}, {QStringLiteral("overhang"), 0.5},
+            {QStringLiteral("adjusted"), false}};
+}
+
+struct GuideRange { const char *key; double min, max; };
+constexpr GuideRange kGuideRanges[] = {{"markWidth", 0.3, 4.0}, {"near", 0.0, 5.0}, {"far", 0.3, 10.0},
+                                       {"carWidth", 1.0, 2.6}, {"maxDist", 1.0, 6.0}, {"overhang", 0.0, 2.0}};
+
+// 読み込んだ値の確認。無い・おかしいものは fallback の値にする
+QVariantMap sanitizeGuide(const QVariantMap &in, const QVariantMap &fallback) {
+    QVariantMap out = fallback;
+    const QVariantList quad = in.value(QStringLiteral("quad")).toList();
+    bool good = quad.size() == 8;
+    QVariantList clean;
+    for (const QVariant &v : quad) {
+        bool ok = false;
+        const double d = v.toDouble(&ok);
+        good = good && ok && std::isfinite(d);
+        clean << std::clamp(d, -0.5, 1.5);   // 映像の少し外まで置ける
+    }
+    if (!good) return out;
+    out.insert(QStringLiteral("quad"), clean);
+    for (const GuideRange &r : kGuideRanges) {
+        const QString key = QLatin1String(r.key);
+        bool ok = false;
+        const double d = in.value(key).toDouble(&ok);
+        if (ok && std::isfinite(d)) out.insert(key, std::clamp(d, r.min, r.max));
+    }
+    if (out.value(QStringLiteral("far")).toDouble() < out.value(QStringLiteral("near")).toDouble() + 0.3)
+        out.insert(QStringLiteral("far"), out.value(QStringLiteral("near")).toDouble() + 0.3);
+    out.insert(QStringLiteral("adjusted"), in.value(QStringLiteral("adjusted"), true).toBool());
+    return out;
+}
 } // namespace
 
 ReverseCamera::ReverseCamera(QObject *parent) : QObject(parent) {
@@ -63,9 +108,12 @@ ReverseCamera::ReverseCamera(QObject *parent) : QObject(parent) {
     deviceName_ = store.value(QStringLiteral("camera/deviceName")).toString();
     mirror_ = store.value(QStringLiteral("camera/mirror"), false).toBool();
     guides_ = store.value(QStringLiteral("camera/guides"), true).toBool();
-    guideDepth_ = std::clamp(store.value(QStringLiteral("camera/guideDepth"), 50).toInt(), 0, 100);
-    guideWidth_ = std::clamp(store.value(QStringLiteral("camera/guideWidth"), 100).toInt(), 50, 150);
-    guideLength_ = std::clamp(store.value(QStringLiteral("camera/guideLength"), 100).toInt(), 50, 150);
+    // 以前の設定(奥行き感・幅・長さ)があれば、その見た目に近い形から始める
+    guide_ = sanitizeGuide(QJsonDocument::fromJson(store.value(QStringLiteral("camera/guide")).toString().toUtf8()).object().toVariantMap(),
+                           defaultGuide(std::clamp(store.value(QStringLiteral("camera/guideDepth"), 50).toInt(), 0, 100),
+                                        std::clamp(store.value(QStringLiteral("camera/guideWidth"), 100).toInt(), 50, 150),
+                                        std::clamp(store.value(QStringLiteral("camera/guideLength"), 100).toInt(), 50, 150)));
+    guideSteer_ = store.value(QStringLiteral("camera/guideSteer"), true).toBool();
     fill_ = store.value(QStringLiteral("camera/fill"), false).toBool();
     keepWarm_ = store.value(QStringLiteral("camera/keepWarm"), false).toBool();
 
@@ -289,28 +337,44 @@ void ReverseCamera::setGuides(bool on) {
     guides_ = on;
     save(QStringLiteral("camera/guides"), guides_);
 }
-void ReverseCamera::setGuideDepth(int v) {
-    v = std::clamp(v, 0, 100);
-    if (v == guideDepth_) return;
-    guideDepth_ = v;
-    save(QStringLiteral("camera/guideDepth"), guideDepth_);
+// ---------------------------------------------------------------- アシスト線
+void ReverseCamera::saveGuide() {
+    openStore().setValue(QStringLiteral("camera/guide"),
+                         QString::fromUtf8(QJsonDocument(QJsonObject::fromVariantMap(guide_)).toJson(QJsonDocument::Compact)));
 }
-void ReverseCamera::setGuideWidth(int v) {
-    v = std::clamp(v, 50, 150);
-    if (v == guideWidth_) return;
-    guideWidth_ = v;
-    save(QStringLiteral("camera/guideWidth"), guideWidth_);
+void ReverseCamera::setGuideValue(const QString &key, double value) {
+    if (key == QLatin1String("quad") || !guide_.contains(key)) return;
+    QVariantMap next = guide_;
+    next.insert(key, value);
+    next = sanitizeGuide(next, guide_);
+    if (next == guide_) return;
+    guide_ = next;
+    saveGuide();
+    emit guideChanged();
 }
-void ReverseCamera::setGuideLength(int v) {
-    v = std::clamp(v, 50, 150);
-    if (v == guideLength_) return;
-    guideLength_ = v;
-    save(QStringLiteral("camera/guideLength"), guideLength_);
+void ReverseCamera::setGuideQuad(const QVariantList &quad, bool store) {
+    QVariantMap next = guide_;
+    next.insert(QStringLiteral("quad"), quad);
+    next.insert(QStringLiteral("adjusted"), true);
+    guide_ = sanitizeGuide(next, guide_);
+    if (store) saveGuide();
+    emit guideChanged();
 }
-void ReverseCamera::resetGuideShape() {
-    setGuideDepth(50);
-    setGuideWidth(100);
-    setGuideLength(100);
+void ReverseCamera::restoreGuide(const QVariantMap &guide) {
+    guide_ = sanitizeGuide(guide, defaultGuide());
+    saveGuide();
+    emit guideChanged();
+}
+void ReverseCamera::setGuideSteer(bool on) {
+    if (on == guideSteer_) return;
+    guideSteer_ = on;
+    save(QStringLiteral("camera/guideSteer"), guideSteer_);
+}
+void ReverseCamera::resetGuide() {
+    guide_ = defaultGuide();
+    saveGuide();
+    log::info("CAMERA", QStringLiteral("assist lines reset to the default shape"));
+    emit guideChanged();
 }
 void ReverseCamera::setFill(bool on) {
     if (on == fill_) return;

@@ -28,7 +28,7 @@ namespace opencruise {
  *
  * 形式は Service Discovery で申告した値(16kHz / 16bit / 1ch)に固定。
  * 録音した PCM は captured() で渡す。
- * ALSA で直接鳴らすビルド(OPENCRUISE_WITH_ALSA)では、QAudioSource の代わりに ALSA の機器から直接録る(alsa::Capture)。
+ * ALSA で直接鳴らすビルド(OPENCRUISE_WITH_ALSA)では、QAudioSource の代わりに ALSA の機器から直接録る(alsa::SharedCapture)。
  */
 class MicrophoneInput : public QObject {
     Q_OBJECT
@@ -69,7 +69,7 @@ private:
     bool requested_ = false;
     std::unique_ptr<QAudioSource> source_;
 #ifdef OPENCRUISE_WITH_ALSA
-    std::unique_ptr<alsa::Capture> alsaCapture_;
+    std::unique_ptr<alsa::SharedCapture> alsaCapture_;
 #endif
     /** @brief 録音中か(Qt / ALSA のどちらでも)。 */
     bool capturing() const;

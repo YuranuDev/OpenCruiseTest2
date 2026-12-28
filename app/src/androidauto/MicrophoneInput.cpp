@@ -89,7 +89,7 @@ void MicrophoneInput::startCapture(bool announce) {
     // ALSA の機器から直接録る(16kHz / 16bit / 1ch。届いた分は UI スレッドへ渡して captured() で出す)
     {
         const QString device = settings_ ? settings_->alsaMicDevice() : QStringLiteral("default");
-        auto capture = std::make_unique<alsa::Capture>(
+        auto capture = std::make_unique<alsa::SharedCapture>(
             device,
             [this](const QByteArray &pcm) {
                 QMetaObject::invokeMethod(this, [this, pcm]() { if (alsaCapture_) emit captured(pcm); }, Qt::QueuedConnection);

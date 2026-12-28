@@ -5,7 +5,13 @@
  * QML へは context property `cameraStudio` として公開する。画面は CameraStudioScreen.qml、設定は
  * 設定 > カメラ・録画(SettingsPageRecording.qml)。
  *
- * シーン(sceneJson): 置いた物の一覧(StudioScene.h の StudioItem。JSON の配列)。QSettings の studio/scene に保存する。
+ * シーン(sceneJson): 置いた物の一覧(StudioScene.h の StudioItem。JSON の配列)。名前を付けて複数持てる(sceneList / currentScene)。
+ *   sceneJson は今のシーンの中身。録画中に切り替えると、続きの映像がそのシーンになる。QSettings の studio/scenes に保存する
+ *   (以前の 1 つだけの studio/scene は「シーン 1」として引き継ぐ)。
+ * 記録: 録画と一緒に、軌跡(GPX)と車のデータ(CSV)を同じ名前で残す(StudioLog)。書き出し・削除も動画と一緒に行う。
+ * 録音: recordAudio(既定はオン)で、マイクの音を動画に入れる。写真: takePhoto() で今の画面を JPEG に残す。
+ * ラップ: lap()(ボタン)か、決めた地点(lapPoint)を通ったとき(lapAuto)に区切る。
+ * 再生: player(StudioPlayer)。一覧の小さな画像は、本体の保存先の .thumbs/ に作る。
  * カメラ:
  *  - シーンにあるカメラ(機器 id ごとに 1 台)を、カメラ画面を開いている間(previewActive)と録画中だけ動かす
  *  - 1 台ずつ専用スレッドの StudioCameraWorker で動かす(開く・止めるで画面を固めない)
@@ -32,21 +38,26 @@
 #include <QPointer>
 #include <QString>
 #include <QStringList>
+#include <QSet>
 #include <QThread>
+#include <QThreadPool>
 #include <QTimer>
 #include <QVariantList>
 #include <QVariantMap>
 #include <QVideoSink>
 
 #include <atomic>
+#include <functional>
 #include <memory>
 
+#include "StudioLog.h"
 #include "StudioScene.h"
 
 namespace opencruise {
 
 class StudioCameraWorker;
 class StudioRecorder;
+class StudioPlayer;
 
 class CameraStudio : public QObject {
     Q_OBJECT
@@ -58,6 +69,9 @@ class CameraStudio : public QObject {
     Q_PROPERTY(QVariantList devices READ devices NOTIFY devicesChanged)
     /** シーン(置いた物の一覧の JSON) */
     Q_PROPERTY(QString sceneJson READ sceneJson WRITE setSceneJson NOTIFY sceneJsonChanged)
+    /** シーンの一覧 [{ id, name }] と、今のシーンの番号 */
+    Q_PROPERTY(QVariantList sceneList READ sceneList NOTIFY sceneListChanged)
+    Q_PROPERTY(int currentScene READ currentScene WRITE setCurrentScene NOTIFY sceneListChanged)
     /** カメラ画面を開いているか(QML が設定する。開いている間と録画中だけカメラを動かす) */
     Q_PROPERTY(bool previewActive READ previewActive WRITE setPreviewActive NOTIFY previewActiveChanged)
     /** カメラ(機器 id)ごとの状態 { id: "starting" / "active" / "off" / "error" / "missing" } */
@@ -84,6 +98,23 @@ class CameraStudio : public QObject {
     /** 書き出したら本体から消す */
     Q_PROPERTY(bool deleteAfterExport READ deleteAfterExport WRITE setDeleteAfterExport NOTIFY storageChanged)
 
+    /** 車内の音を録音するか(保存される) */
+    Q_PROPERTY(bool recordAudio READ recordAudio WRITE setRecordAudio NOTIFY audioChanged)
+    /** 録音できるビルド・部品か(AAC / Opus のエンコーダーと ALSA) */
+    Q_PROPERTY(bool audioAvailable READ audioAvailable CONSTANT)
+    /** 今の録画の録音の状態 "off" / "on" / "nomic" / "noencoder" */
+    Q_PROPERTY(QString audioState READ audioState NOTIFY audioChanged)
+    /** 軌跡(GPX)・車のデータ(CSV)を録画と一緒に残すか */
+    Q_PROPERTY(bool recordLog READ recordLog WRITE setRecordLog NOTIFY storageChanged)
+
+    /** ラップ: 今の番号(0 = 計っていない)と、地点を通ったら自動で区切るか、地点を決めてあるか */
+    Q_PROPERTY(int lapNumber READ lapNumber NOTIFY lapChanged)
+    Q_PROPERTY(bool lapAuto READ lapAuto WRITE setLapAuto NOTIFY lapChanged)
+    Q_PROPERTY(bool lapPointSet READ lapPointSet NOTIFY lapChanged)
+
+    /** 録画した動画の再生 */
+    Q_PROPERTY(QObject *player READ player CONSTANT)
+
     Q_PROPERTY(bool recording READ recording NOTIFY recordingChanged)
     /** 録画を始めてからの秒数 */
     Q_PROPERTY(double recordSeconds READ recordSeconds NOTIFY recordProgressChanged)
@@ -92,7 +123,7 @@ class CameraStudio : public QObject {
     /** 最後のエラー("" / "unavailable" / "noencoder" / "pipeline" / "write" / "folder" / "nousb" / "full")。画面の文言は QML */
     Q_PROPERTY(QString recordError READ recordError NOTIFY recordingChanged)
 
-    /** 本体の録画 [{ path, file, size, date }](新しい順) */
+    /** 本体の録画・写真 [{ path, file, photo, size, date, thumb, track, log, recording }](新しい順) */
     Q_PROPERTY(QVariantList recordings READ recordings NOTIFY recordingsChanged)
     Q_PROPERTY(QString internalDir READ internalDir CONSTANT)
     Q_PROPERTY(double internalFree READ internalFree NOTIFY recordingsChanged)
@@ -114,6 +145,14 @@ public:
     QVariantList devices() const;
     QString sceneJson() const { return sceneJson_; }
     void setSceneJson(const QString &json);
+    QVariantList sceneList() const;
+    int currentScene() const { return sceneIndex_; }
+    void setCurrentScene(int index);
+    /** @brief シーンを足して、そこへ切り替える。json は中身(空文字なら何も置いていないシーン)。 */
+    Q_INVOKABLE void addScene(const QString &name, const QString &json);
+    Q_INVOKABLE void renameScene(int index, const QString &name);
+    /** @brief シーンを消す(最後の 1 つは消せない)。 */
+    Q_INVOKABLE bool removeScene(int index);
     bool previewActive() const { return previewActive_; }
     void setPreviewActive(bool on);
     QVariantMap cameraStates() const { return cameraStates_; }
@@ -143,6 +182,26 @@ public:
     bool deleteAfterExport() const { return deleteAfterExport_; }
     void setDeleteAfterExport(bool on);
 
+    bool recordAudio() const { return recordAudio_; }
+    void setRecordAudio(bool on);
+    bool audioAvailable() const { return audioAvailable_; }
+    QString audioState() const { return audioState_; }
+    bool recordLog() const { return recordLog_; }
+    void setRecordLog(bool on);
+    int lapNumber() const { return lapNumber_; }
+    bool lapAuto() const { return lapAuto_; }
+    void setLapAuto(bool on);
+    bool lapPointSet() const { return lapPointSet_; }
+    QObject *player() const;
+
+    /** @brief 車の動き(G・位置)の出どころを渡す(起動時に 1 度だけ)。 */
+    void setMotion(MotionData *motion);
+    /** @brief 録音に使うマイク(ALSA の機器名)の取り方を渡す。 */
+    void setMicDevice(std::function<QString()> reader) { micDevice_ = std::move(reader); }
+    /** @brief 再生の音を出す機器と音量の取り方を渡す。 */
+    void setPlaybackOutput(std::function<QString()> device, std::function<double()> gain);
+    std::shared_ptr<StudioShared> shared() const { return shared_; }
+
     bool recording() const { return recording_; }
     double recordSeconds() const { return recordSeconds_; }
     QString recordFile() const { return recordFile_; }
@@ -162,6 +221,20 @@ public:
     Q_INVOKABLE void detachPreview(const QString &itemId, QObject *sink);
     /** @brief 車の値など、QML が作る文字を渡す(録画の合成で使う)。 */
     Q_INVOKABLE void setOverlayText(const QString &itemId, const QString &text);
+    /** @brief ゲージ・グラフの値(表示する単位の値。無ければ NaN)を渡す(約 10 回/秒)。 */
+    Q_INVOKABLE void setOverlayValue(const QString &itemId, double value);
+    /** @brief 物の値の履歴を消す(計測値を変えたとき)。 */
+    Q_INVOKABLE void clearOverlay(const QString &itemId);
+    /** @brief 録画中の車のデータを 1 行残す(CSV。約 5 回/秒)。 */
+    Q_INVOKABLE void logRow(const QVariantMap &values);
+    /** @brief ラップを区切る(計っていなければ、計り始める)。 */
+    Q_INVOKABLE void lap();
+    /** @brief ラップの計測をやめて消す。 */
+    Q_INVOKABLE void resetLaps();
+    /** @brief 今の位置を、ラップの地点にする(位置が無ければ false)。 */
+    Q_INVOKABLE bool setLapPointHere();
+    /** @brief 今の画面を写真(JPEG)に残す。結果は photoSaved。 */
+    Q_INVOKABLE void takePhoto();
     Q_INVOKABLE void startRecording();
     Q_INVOKABLE void stopRecording();
     Q_INVOKABLE void refreshDevices();
@@ -179,6 +252,11 @@ public:
 signals:
     void devicesChanged();
     void sceneJsonChanged();
+    void sceneListChanged();
+    void audioChanged();
+    void lapChanged();
+    /** @brief 写真を残した(失敗なら file は空)。 */
+    void photoSaved(const QString &file);
     void previewActiveChanged();
     void cameraStatesChanged();
     void videoChanged();
@@ -207,12 +285,23 @@ private:
     void setRecordError(const QString &code);
     void checkFreeSpace();
     void finishExport(const QString &state, const QString &detail);
+    struct Scene { QString id, name, json; };
+    void saveScenes();
+    void switchTo(int index);
+    void onMotion();
+    void pushTimers();
+    void startLap(qint64 atMs);
+    QString outputDir();                  // 保存先(USB の設定で USB が無ければ空)
+    void makeThumbnails(const QStringList &files);
+    QString thumbPath(const QString &file) const;
 
     bool available_ = false;
     QString encoderName_;
     QMediaDevices mediaDevices_;
     QList<QCameraDevice> cameraDevices_;
     QString sceneJson_;
+    QList<Scene> scenes_;
+    int sceneIndex_ = 0;
     QList<StudioItem> items_;
     bool previewActive_ = false;
     QVariantMap cameraStates_;
@@ -229,6 +318,28 @@ private:
     int storageMode_ = 0;
     int segmentMinutes_ = 0;
     bool deleteAfterExport_ = false;
+
+    bool recordAudio_ = true;
+    bool audioAvailable_ = false;
+    QString audioState_ = QStringLiteral("off");
+    bool recordLog_ = true;
+    std::function<QString()> micDevice_;
+    QPointer<MotionData> motion_;
+    StudioLog log_;
+    StudioPlayer *player_ = nullptr;
+    // 軌跡(出発点からの東・北 [m])
+    bool trackOrigin_ = false;
+    double originLat_ = 0, originLon_ = 0;
+    QList<QPointF> track_;
+    // ラップ(時刻は StudioShared::nowMs())
+    qint64 recordStartMs_ = -1;
+    int lapNumber_ = 0;
+    qint64 lapStartMs_ = -1, lastLapMs_ = -1, bestLapMs_ = -1;
+    bool lapAuto_ = false, lapPointSet_ = false;
+    double lapLat_ = 0, lapLon_ = 0;
+    LapGate lapGate_;
+    QThreadPool thumbPool_;
+    QSet<QString> thumbBusy_;
 
     StudioRecorder *recorder_ = nullptr;
     QThread recorderThread_;

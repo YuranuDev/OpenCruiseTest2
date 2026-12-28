@@ -27,11 +27,11 @@ Item {
     }
 
     // ウィジェットの追加パネルを開く
-    function openPicker() { picker.show() }
-    // ウィジェットの編集モード(ナビバーの「編集」で入る・出る。上に編集用のバーが出る)
+    function openPicker() { picker.show(null) }
+    // ウィジェットの編集モード(ナビバーの「編集」で入り、右上の「完了」で出る。ナビバーの場所に編集用のバーが出る)
     readonly property bool editing: editingOn
     property bool editingOn: false
-    // 編集モードの上パネル。配置・飾り・テーマ・壁紙を分けて、操作を一列に詰め込まない
+    // 編集モードの対象。配置・飾り・テーマ・壁紙を分けて、操作を一列に詰め込まない
     property string editPanel: "widgets"
     readonly property bool decorEditing: editPanel === "decor"
     readonly property bool themePreviewActive: editingOn
@@ -41,7 +41,11 @@ Item {
         editPanel = "widgets"
         if (on) {
             editBar.editNight = androidAuto.nightActive
-            editBar.expanded = true
+            widgetPages.editLook = "half"
+            widgetPages.history.begin()
+        } else {
+            widgetPages.clearAllSelection()
+            widgetPages.history.end()
         }
         if (!on) {
             settingsDialog.close()
@@ -97,10 +101,15 @@ Item {
             leftMargin: Theme.margin * 1.5; rightMargin: Theme.margin * 1.5; bottomMargin: Theme.margin * 1.5
         }
         height: Math.max(76, parent.height * 0.15)
+        // 編集モードの間は、同じ場所に編集用のバー(editBar)を出す
+        opacity: root.editing ? 0 : 1
+        visible: opacity > 0
+        enabled: !root.editing
+        Behavior on opacity { NumberAnimation { duration: 160 } }
         readonly property real cellW: (width - 6 * root.gap) / 7
 
         LauncherTile {
-            x: 0; width: bar.cellW; height: bar.height; unit: root.unit ; selected: !root.editing
+            x: 0; width: bar.cellW; height: bar.height; unit: root.unit; selected: true
             icon: "home"; title: "ホーム"
             onClicked: root.setEditing(false)
         }
@@ -125,10 +134,9 @@ Item {
         }
         LauncherTile {
             x: 5 * (bar.cellW + root.gap); width: bar.cellW; height: bar.height; unit: root.unit
-            // ウィジェットの編集モードに入る・出る(編集中は上に編集用のバー。追加もそこから)
-            icon: "dashboard_customize"; title: root.editing ? "編集を終了" : "編集"
-            selected: root.editing
-            onClicked: root.setEditing(!root.editing)
+            // ウィジェットの編集モードに入る(ここに編集用のバーが出る。追加もそこから)
+            icon: "dashboard_customize"; title: "編集"
+            onClicked: root.setEditing(true)
         }
         LauncherTile {
             x: 3 * (bar.cellW + root.gap); width: bar.cellW; height: bar.height; unit: root.unit
@@ -156,32 +164,9 @@ Item {
             top: parent.top; left: parent.left; right: parent.right
             topMargin: Theme.margin * 1.5; leftMargin: Theme.margin * 1.5; rightMargin: Theme.margin * 1.5
         }
-        // ヘッダーの高さは通常時のまま。編集バーは別の高さで上に重ねる。
         height: 52
-        // 画像を置き直している間は、編集用のバーのボタンを画像の操作の層より上にする(ボタン以外はタッチを下へ通す)
+        // 画像を置き直している間は、ページのタブと「完了」を画像の操作の層より上にする
         z: root.editing ? 17 : 0
-
-        // 編集モードの間は、ステータスバーの代わりに編集用のバーを出す
-        WidgetEditBar {
-            id: editBar
-            anchors { top: parent.top; left: parent.left; right: parent.right }
-            height: root.editing && editBar.expanded ? Math.max(128, Math.round(136 * root.unit)) : 52
-            Behavior on height { NumberAnimation { duration: 160; easing.type: Easing.OutCubic } }
-            z: 2
-            opacity: root.editing ? 1 : 0
-            visible: opacity > 0
-            Behavior on opacity { NumberAnimation { duration: 180 } }
-            area: widgetPages.currentArea
-            pages: widgetPages
-            panelMode: root.editPanel
-            onPanelModeRequested: (mode) => root.setEditPanel(mode)
-            onAddDecorRequested: decorPicker.show()
-            canUndo: decorStore.canUndo
-            onUndoRequested: decorStore.undo()
-            onAddRequested: root.openPicker()
-            onSettingsRequested: (entries) => root.openSettingsFor(entries)
-            onDoneRequested: root.setEditing(false)
-        }
 
         // Android Auto の接続状態(アイコン)
         ConnectionBadge {
@@ -189,14 +174,30 @@ Item {
             size: parent.height
             visible: !root.editing
         }
+        // 編集モードの見出し(左。中央にそろえるため、幅は右のボタンと同じところまで)
+        Row {
+            anchors { left: parent.left; verticalCenter: parent.verticalCenter }
+            spacing: 8 * root.unit
+            visible: root.editing
+            MaterialIcon { anchors.verticalCenter: parent.verticalCenter; name: "edit"; size: 28; color: Theme.accent }
+            Text {
+                anchors.verticalCenter: parent.verticalCenter
+                font.family: Theme.fontFamily
+                font.pixelSize: 20
+                font.bold: true
+                color: Theme.textPrimary
+                text: widgetPages.selectionCount > 0 ? widgetPages.selectionCount + " 個選択" : "編集中"
+            }
+        }
 
         // ウィジェットのページのタブ(画面の中央。右のボタンと同じ幅を左にも空けて、中央にそろえる)
         PageBar {
-            anchors { left: parent.left; right: rightButtons.left; verticalCenter: parent.verticalCenter
-                      leftMargin: rightButtons.width + Theme.margin; rightMargin: Theme.margin }
+            // 編集モードの間もそのまま使える(ページを切り替えながら編集する)
+            readonly property real side: Math.max(rightButtons.visible ? rightButtons.width : 0, root.editing ? doneButton.width : 0) + Theme.margin
+            anchors { left: parent.left; right: parent.right; verticalCenter: parent.verticalCenter
+                      leftMargin: side; rightMargin: side }
             height: parent.height - 4
             pages: widgetPages
-            visible: !root.editing
             onMenuRequested: (index) => pageMenu.show(index)
         }
 
@@ -208,6 +209,12 @@ Item {
             visible: !root.editing
             NotificationBell { }
             AlarmClearButton { }   // 鳴っている警告をまとめて解除(右端)
+        }
+        EditDoneButton {
+            id: doneButton
+            anchors { right: parent.right; verticalCenter: parent.verticalCenter }
+            visible: root.editing
+            onClicked: root.setEditing(false)
         }
     }
 
@@ -231,7 +238,7 @@ Item {
             opacity: root.decorEditing ? 0.55 : 1
             Behavior on opacity { NumberAnimation { duration: 180 } }
             onSettingsRequested: (area, wid) => { settingsDialog.area = area; settingsDialog.show(wid) }
-            onPickerRequested: picker.show()
+            onPickerRequested: (cell) => picker.show(cell)
         }
     }
 
@@ -250,8 +257,37 @@ Item {
         store: decorStore
         pages: widgetPages
         handleBottom: decorStore.selectedId !== "" ? bar.y - 6 : root.height
-        tagTop: topBar.y + (root.editing ? editBar.height : topBar.height)
+        tagTop: topBar.y + topBar.height
     }
+    // ---- 編集モードのバー(ナビバーの場所。ウィジェットには重ならない) ----
+    WidgetEditBar {
+        id: editBar
+        z: 17
+        x: bar.x
+        width: bar.width
+        height: bar.height
+        y: root.editing ? bar.y : bar.y + 24 * root.unit
+        opacity: root.editing ? 1 : 0
+        visible: opacity > 0
+        enabled: root.editing
+        Behavior on y { NumberAnimation { duration: 180; easing.type: Easing.OutCubic } }
+        Behavior on opacity { NumberAnimation { duration: 180 } }
+        area: widgetPages.currentArea
+        pages: widgetPages
+        history: widgetPages.history
+        editLook: widgetPages.editLook
+        onEditLookRequested: (look) => widgetPages.editLook = look
+        multiSelect: widgetPages.multiSelect
+        onMultiSelectRequested: (on) => widgetPages.multiSelect = on
+        panelMode: root.editPanel
+        onPanelModeRequested: (mode) => root.setEditPanel(mode)
+        onAddDecorRequested: decorPicker.show()
+        canUndo: decorStore.canUndo
+        onUndoRequested: decorStore.undo()
+        onAddRequested: root.openPicker()
+        onSettingsRequested: (entries) => root.openSettingsFor(entries)
+    }
+
     // 選んだ画像の操作(ナビバーの場所に重ねる)
     DecorationPanel {
         z: 18
@@ -278,6 +314,7 @@ Item {
         anchors.fill: parent
         z: 21
         area: widgetPages.currentArea   // 追加するのは今のページ
+        pages: widgetPages              // 空きが無いときに、ほかのページへ置く
     }
     DecorationPicker {
         id: decorPicker

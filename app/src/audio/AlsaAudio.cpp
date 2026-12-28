@@ -16,6 +16,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <initializer_list>
+#include <map>
 
 namespace opencruise::alsa {
 
@@ -589,6 +590,75 @@ void Capture::stop() {
         pcm_ = nullptr;
         log::info("AUDIO", QStringLiteral("ALSA capture closed: %1").arg(device_));
     }
+}
+
+// ---------------------------------------------------------------- SharedCapture
+struct SharedCapture::Hub {
+    std::mutex mutex;                       // users を守る
+    std::vector<SharedCapture *> users;
+    std::unique_ptr<Capture> capture;
+    std::atomic<bool> dead{false};          // エラーで止まった(次に使う人は開き直す)
+};
+
+namespace {
+std::mutex gHubsMutex;                      // 開く・閉じるを 1 つずつにする
+std::map<QString, std::weak_ptr<void>> gHubs;
+}
+
+SharedCapture::SharedCapture(QString device, std::function<void(const QByteArray &)> onData, std::function<void(const QString &)> onError)
+    : device_(device.isEmpty() ? QStringLiteral("default") : std::move(device)), onData_(std::move(onData)), onError_(std::move(onError)) {}
+
+SharedCapture::~SharedCapture() { stop(); }
+
+bool SharedCapture::start() {
+    stop();
+    std::lock_guard<std::mutex> open(gHubsMutex);
+    std::shared_ptr<Hub> hub = std::static_pointer_cast<Hub>(gHubs[device_].lock());
+    if (!hub || hub->dead) {
+        hub = std::make_shared<Hub>();
+        Hub *raw = hub.get();
+        hub->capture = std::make_unique<Capture>(
+            device_,
+            [raw](const QByteArray &pcm) {
+                std::lock_guard<std::mutex> lock(raw->mutex);
+                for (SharedCapture *u : raw->users) if (u->onData_) u->onData_(pcm);
+            },
+            [raw](const QString &error) {
+                raw->dead = true;
+                std::lock_guard<std::mutex> lock(raw->mutex);
+                for (SharedCapture *u : raw->users) if (u->onError_) u->onError_(error);
+            });
+        if (!hub->capture->start()) {
+            error_ = hub->capture->error();
+            return false;
+        }
+        gHubs[device_] = hub;
+    }
+    {
+        std::lock_guard<std::mutex> lock(hub->mutex);
+        hub->users.push_back(this);
+    }
+    hub_ = hub;
+    error_.clear();
+    return true;
+}
+
+void SharedCapture::stop() {
+    if (!hub_) return;
+    std::lock_guard<std::mutex> open(gHubsMutex);
+    bool last;
+    {
+        // 配っている途中なら終わるのを待つ(この後、onData_ は呼ばれない)
+        std::lock_guard<std::mutex> lock(hub_->mutex);
+        auto &users = hub_->users;
+        users.erase(std::remove(users.begin(), users.end(), this), users.end());
+        last = hub_->users.empty();
+    }
+    if (last) {
+        hub_->capture->stop();              // 録音のスレッドを止める(mutex を持たずに待つ)
+        if (gHubs[device_].lock() == std::static_pointer_cast<void>(hub_)) gHubs.erase(device_);
+    }
+    hub_.reset();
 }
 
 } // namespace opencruise::alsa

@@ -5,8 +5,10 @@
 #include "CameraStudio.h"
 
 #include "StudioCameraWorker.h"
+#include "StudioPlayer.h"
 #include "StudioRecorder.h"
 #include "core/Log.h"
+#include "vehicle/MotionData.h"
 
 #include <QCameraFormat>
 #include <QDateTime>
@@ -20,6 +22,7 @@
 #include <QSettings>
 #include <QStandardPaths>
 #include <QStorageInfo>
+#include <QUrl>
 
 #include <algorithm>
 #include <cmath>
@@ -105,6 +108,19 @@ StudioItem StudioItem::fromVariant(const QVariantMap &m) {
     it.color = c.isValid() ? c : QColor(Qt::white);
     it.background = m.value(QStringLiteral("background"), true).toBool();
     it.align = std::clamp(m.value(QStringLiteral("align"), 0).toInt(), 0, 2);
+    it.shape = m.value(QStringLiteral("shape")).toString();
+    const QColor accent(m.value(QStringLiteral("accent")).toString());
+    if (accent.isValid()) it.accent = accent;
+    it.title = m.value(QStringLiteral("title")).toString();
+    it.unit = m.value(QStringLiteral("unit")).toString();
+    it.decimals = std::clamp(m.value(QStringLiteral("decimals"), 0).toInt(), 0, 3);
+    it.min = m.value(QStringLiteral("min"), 0).toDouble();
+    it.max = m.value(QStringLiteral("max"), 100).toDouble();
+    if (!(it.max > it.min)) it.max = it.min + 1;
+    const QVariant warn = m.value(QStringLiteral("warn"));
+    if (!warn.isNull() && warn.isValid()) { bool ok = false; const double w = warn.toDouble(&ok); if (ok) it.warn = w; }
+    it.warnBelow = m.value(QStringLiteral("warnBelow"), false).toBool();
+    it.span = std::max(0.0, m.value(QStringLiteral("span"), 0).toDouble());
     return it;
 }
 
@@ -120,7 +136,24 @@ QVariantMap StudioItem::toVariant() const {
 // ---------------------------------------------------------------- CameraStudio
 CameraStudio::CameraStudio(QObject *parent) : QObject(parent), shared_(std::make_shared<StudioShared>()) {
     QSettings store = openStore();
-    sceneJson_ = store.value(QStringLiteral("studio/scene")).toString();
+    const QJsonObject saved = QJsonDocument::fromJson(store.value(QStringLiteral("studio/scenes")).toString().toUtf8()).object();
+    const QJsonArray savedScenes = saved.value(QStringLiteral("scenes")).toArray();
+    for (const QJsonValue &v : savedScenes) {
+        const QJsonObject o = v.toObject();
+        const Scene s{o.value(QStringLiteral("id")).toString(), o.value(QStringLiteral("name")).toString(),
+                      QString::fromUtf8(QJsonDocument(o.value(QStringLiteral("items")).toArray()).toJson(QJsonDocument::Compact))};
+        if (!s.id.isEmpty()) scenes_ << s;
+    }
+    // 以前の形(シーンが 1 つだけ)。まだ何も無ければ空文字のまま(画面を初めて開いたときに、標準の配置を入れる)
+    if (scenes_.isEmpty()) scenes_ << Scene{QStringLiteral("s1"), QStringLiteral("シーン 1"), store.value(QStringLiteral("studio/scene")).toString()};
+    sceneIndex_ = std::clamp(saved.value(QStringLiteral("current")).toInt(), 0, int(scenes_.size()) - 1);
+    sceneJson_ = scenes_.at(sceneIndex_).json;
+    recordAudio_ = store.value(QStringLiteral("studio/audio"), true).toBool();
+    recordLog_ = store.value(QStringLiteral("studio/log"), true).toBool();
+    lapAuto_ = store.value(QStringLiteral("studio/lapAuto"), false).toBool();
+    lapPointSet_ = store.contains(QStringLiteral("studio/lapLat")) && store.contains(QStringLiteral("studio/lapLon"));
+    lapLat_ = store.value(QStringLiteral("studio/lapLat")).toDouble();
+    lapLon_ = store.value(QStringLiteral("studio/lapLon")).toDouble();
     videoPreset_ = presetOf(store.value(QStringLiteral("studio/videoPreset"), videoPreset_).toString()).id;
     videoManual_ = store.value(QStringLiteral("studio/videoManual"), false).toBool();
     manualWidth_ = std::clamp(store.value(QStringLiteral("studio/manualWidth"), 1280).toInt(), 160, 3840);
@@ -141,14 +174,27 @@ CameraStudio::CameraStudio(QObject *parent) : QObject(parent), shared_(std::make
 
     encoderName_ = StudioRecorder::findEncoder();
     available_ = StudioRecorder::built() && !encoderName_.isEmpty();
-    log::info("STUDIO", QStringLiteral("recorder: %1 / internal folder: %2")
-                            .arg(available_ ? encoderName_ : QStringLiteral("unavailable"), internalDir_));
+    const QString audioEncoder = StudioRecorder::findAudioEncoder();
+    audioAvailable_ = !audioEncoder.isEmpty();
+    log::info("STUDIO", QStringLiteral("recorder: %1 / audio: %2 / internal folder: %3")
+                            .arg(available_ ? encoderName_ : QStringLiteral("unavailable"),
+                                 audioAvailable_ ? audioEncoder : QStringLiteral("unavailable"), internalDir_));
+    player_ = new StudioPlayer(this);
+    thumbPool_.setMaxThreadCount(1);   // 一覧の小さな画像は 1 つずつ作る(録画・画面の邪魔をしない)
 
     recorder_ = new StudioRecorder(shared_.get());
     recorder_->moveToThread(&recorderThread_);
     connect(&recorderThread_, &QThread::finished, recorder_, &QObject::deleteLater);
     connect(recorder_, &StudioRecorder::started, this, [this](const QString &file, const QString &) {
         recordFile_ = file;
+        if (recordStartMs_ < 0) {   // 最初のファイル(区切りで次へ移ったときは続ける)
+            recordStartMs_ = shared_->nowMs();
+            trackOrigin_ = false;
+            track_.clear();
+            resetLaps();
+            startLap(recordStartMs_);
+        }
+        if (recordLog_) log_.open(file);
         emit recordingChanged();
     });
     connect(recorder_, &StudioRecorder::fileFinished, this, [this](const QString &) {
@@ -160,6 +206,11 @@ CameraStudio::CameraStudio(QObject *parent) : QObject(parent), shared_(std::make
     });
     connect(recorder_, &StudioRecorder::stopped, this, [this]() {
         recording_ = false;
+        recordStartMs_ = -1;
+        log_.close();
+        audioState_ = QStringLiteral("off");
+        emit audioChanged();
+        resetLaps();
         spaceTimer_.stop();
         refreshRecordings();
         refreshUsb();
@@ -168,6 +219,14 @@ CameraStudio::CameraStudio(QObject *parent) : QObject(parent), shared_(std::make
 
     });
     connect(recorder_, &StudioRecorder::failed, this, &CameraStudio::onRecorderFailed);
+    connect(recorder_, &StudioRecorder::audioState, this, [this](const QString &state) {
+        audioState_ = state;
+        emit audioChanged();
+    });
+    connect(recorder_, &StudioRecorder::photoSaved, this, [this](const QString &file) {
+        if (!file.isEmpty()) refreshRecordings();
+        emit photoSaved(file);
+    });
     recorderThread_.setObjectName(QStringLiteral("studio-recorder"));
     recorderThread_.start();
 
@@ -192,6 +251,8 @@ CameraStudio::~CameraStudio() {
     for (const QString &key : keys) stopSource(key);
     if (exportCancel_) exportCancel_->store(true);
     if (exportThread_ != nullptr) exportThread_->wait();
+    thumbPool_.clear();
+    thumbPool_.waitForDone();
 }
 
 void CameraStudio::save(const QString &key, const QVariant &value) {
@@ -250,9 +311,189 @@ QCameraDevice CameraStudio::resolveDevice(const QString &key) const {
 void CameraStudio::setSceneJson(const QString &json) {
     if (sceneJson_ == json) return;
     sceneJson_ = json;
-    save(QStringLiteral("studio/scene"), json);
+    scenes_[sceneIndex_].json = json;
+    saveScenes();
     emit sceneJsonChanged();
     applyScene();
+}
+
+// ---------------------------------------------------------------- 複数のシーン
+void CameraStudio::saveScenes() {
+    QJsonArray list;
+    for (const Scene &s : std::as_const(scenes_))
+        list << QJsonObject{{QStringLiteral("id"), s.id}, {QStringLiteral("name"), s.name},
+                            {QStringLiteral("items"), QJsonDocument::fromJson(s.json.toUtf8()).array()}};
+    save(QStringLiteral("studio/scenes"),
+         QString::fromUtf8(QJsonDocument(QJsonObject{{QStringLiteral("current"), sceneIndex_}, {QStringLiteral("scenes"), list}}).toJson(QJsonDocument::Compact)));
+}
+
+QVariantList CameraStudio::sceneList() const {
+    QVariantList list;
+    for (const Scene &s : scenes_) list << QVariantMap{{QStringLiteral("id"), s.id}, {QStringLiteral("name"), s.name}};
+    return list;
+}
+
+void CameraStudio::switchTo(int index) {
+    sceneIndex_ = index;
+    sceneJson_ = scenes_.at(index).json;
+    shared_->clearOverlay();   // 物の id はシーンごとに付けるので、前のシーンの値を使わない
+    saveScenes();
+    log::info("STUDIO", QStringLiteral("scene: %1 (%2)").arg(scenes_.at(index).id).arg(index + 1));
+    emit sceneListChanged();
+    emit sceneJsonChanged();
+    applyScene();
+}
+
+void CameraStudio::setCurrentScene(int index) {
+    if (index < 0 || index >= scenes_.size() || index == sceneIndex_) return;
+    switchTo(index);
+}
+
+void CameraStudio::addScene(const QString &name, const QString &json) {
+    if (scenes_.size() >= 20) return;
+    int n = 1;
+    while (std::any_of(scenes_.cbegin(), scenes_.cend(), [n](const Scene &s) { return s.id == QStringLiteral("s%1").arg(n); })) ++n;
+    scenes_ << Scene{QStringLiteral("s%1").arg(n), name.trimmed().isEmpty() ? QStringLiteral("シーン %1").arg(n) : name.trimmed(),
+                     json.isEmpty() ? QStringLiteral("[]") : json};
+    switchTo(int(scenes_.size()) - 1);
+}
+
+void CameraStudio::renameScene(int index, const QString &name) {
+    if (index < 0 || index >= scenes_.size() || name.trimmed().isEmpty()) return;
+    scenes_[index].name = name.trimmed();
+    saveScenes();
+    emit sceneListChanged();
+}
+
+bool CameraStudio::removeScene(int index) {
+    if (scenes_.size() <= 1 || index < 0 || index >= scenes_.size()) return false;
+    const bool current = index == sceneIndex_;
+    scenes_.removeAt(index);
+    if (current) {
+        switchTo(std::min(index, int(scenes_.size()) - 1));
+    } else {
+        if (index < sceneIndex_) --sceneIndex_;
+        saveScenes();
+        emit sceneListChanged();
+    }
+    return true;
+}
+
+// ---------------------------------------------------------------- 車の動き・軌跡・ラップ
+QObject *CameraStudio::player() const { return player_; }
+
+void CameraStudio::setPlaybackOutput(std::function<QString()> device, std::function<double()> gain) {
+    player_->setAudioOutput(std::move(device), std::move(gain));
+}
+
+void CameraStudio::setMotion(MotionData *motion) {
+    motion_ = motion;
+    connect(motion, &MotionData::changed, this, &CameraStudio::onMotion);
+}
+
+void CameraStudio::onMotion() {
+    if (!previewActive_ && !recording_) return;
+    const bool gOk = motion_->speedAvailable() && (motion_->yawAvailable() || motion_->steerAvailable());
+    shared_->setMotion(gOk, motion_->longG(), motion_->latG(), motion_->positionAvailable(), motion_->heading());
+    if (motion_->positionAvailable()) {
+        constexpr double kLat = 111320.0;
+        if (!trackOrigin_) {
+            trackOrigin_ = true;
+            originLat_ = motion_->latitude();
+            originLon_ = motion_->longitude();
+            track_.clear();
+        }
+        const double cosLat = std::cos(originLat_ * M_PI / 180.0);
+        const QPointF p((motion_->longitude() - originLon_) * kLat * cosLat, (motion_->latitude() - originLat_) * kLat);
+        // 3 m 動くごとに点を増やし、その間は最後の点だけを今の位置へ動かす
+        const auto n = track_.size();
+        if (n < 2 || std::hypot(p.x() - track_[n - 2].x(), p.y() - track_[n - 2].y()) >= 3.0) track_ << p;
+        else track_[n - 1] = p;
+        if (track_.size() > 4000) {   // 長い録画では、古い点を 1 つおきに間引く
+            QList<QPointF> thin;
+            for (qsizetype i = 0; i < track_.size(); ++i)
+                if (i % 2 == 0 || i > track_.size() - 200) thin << track_[i];
+            track_ = thin;
+        }
+        shared_->setTrack(track_);
+        if (lapAuto_ && lapPointSet_ && lapNumber_ > 0) {
+            const double d = std::hypot((motion_->longitude() - lapLon_) * kLat * cosLat, (motion_->latitude() - lapLat_) * kLat);
+            const qint64 at = lapGate_.update(d, shared_->nowMs());
+            if (at >= 0) startLap(at);
+        }
+    }
+}
+
+void CameraStudio::pushTimers() { shared_->setTimers(recordStartMs_, lapNumber_, lapStartMs_, lastLapMs_, bestLapMs_); }
+
+void CameraStudio::startLap(qint64 atMs) {
+    if (lapNumber_ > 0) {
+        lastLapMs_ = atMs - lapStartMs_;
+        if (bestLapMs_ < 0 || lastLapMs_ < bestLapMs_) bestLapMs_ = lastLapMs_;
+        log::info("STUDIO", QStringLiteral("lap %1: %2 s").arg(lapNumber_).arg(lastLapMs_ / 1000.0, 0, 'f', 2));
+    }
+    lapStartMs_ = atMs;
+    ++lapNumber_;
+    pushTimers();
+    emit lapChanged();
+}
+void CameraStudio::lap() { startLap(shared_->nowMs()); }
+void CameraStudio::resetLaps() {
+    lapNumber_ = 0;
+    lapStartMs_ = lastLapMs_ = bestLapMs_ = -1;
+    lapGate_.reset();
+    pushTimers();
+    emit lapChanged();
+}
+void CameraStudio::setLapAuto(bool on) {
+    if (on == lapAuto_) return;
+    lapAuto_ = on;
+    lapGate_.reset();
+    save(QStringLiteral("studio/lapAuto"), on);
+    emit lapChanged();
+}
+bool CameraStudio::setLapPointHere() {
+    if (!motion_ || !motion_->positionAvailable()) return false;
+    lapLat_ = motion_->latitude();
+    lapLon_ = motion_->longitude();
+    lapPointSet_ = true;
+    lapGate_.reset();
+    save(QStringLiteral("studio/lapLat"), lapLat_);
+    save(QStringLiteral("studio/lapLon"), lapLon_);
+    emit lapChanged();
+    return true;
+}
+
+void CameraStudio::setRecordAudio(bool on) {
+    if (on == recordAudio_) return;
+    recordAudio_ = on;
+    save(QStringLiteral("studio/audio"), on);
+    emit audioChanged();
+}
+void CameraStudio::setRecordLog(bool on) {
+    if (on == recordLog_) return;
+    recordLog_ = on;
+    save(QStringLiteral("studio/log"), on);
+    emit storageChanged();
+}
+void CameraStudio::logRow(const QVariantMap &values) {
+    if (recording_ && log_.isOpen() && motion_) log_.addRow(values, *motion_);
+}
+void CameraStudio::setOverlayValue(const QString &itemId, double value) { shared_->setOverlayValue(itemId, value); }
+void CameraStudio::clearOverlay(const QString &itemId) { shared_->clearOverlay(itemId); }
+
+QString CameraStudio::outputDir() {
+    if (storageMode_ != 1) return internalDir_;
+    refreshUsb();
+    if (usbTargets_.isEmpty()) return QString();
+    return QDir(usbTargets_.first().toMap().value(QStringLiteral("path")).toString()).filePath(QStringLiteral("OpenCruise"));
+}
+
+void CameraStudio::takePhoto() {
+    const QString dir = outputDir();
+    if (dir.isEmpty()) { setRecordError(QStringLiteral("nousb")); return; }
+    const QVariantMap params{{QStringLiteral("dir"), dir}, {QStringLiteral("width"), videoWidth()}, {QStringLiteral("height"), videoHeight()}};
+    QMetaObject::invokeMethod(recorder_, [r = recorder_, params]() { r->snapshot(params); }, Qt::QueuedConnection);
 }
 
 void CameraStudio::applyScene() {
@@ -278,6 +519,12 @@ void CameraStudio::setPreviewActive(bool on) {
     previewActive_ = on;
     emit previewActiveChanged();
     if (on) {
+        if (!recording_) {   // 前に開いていたときの軌跡・グラフの続きにしない
+            trackOrigin_ = false;
+            track_.clear();
+            shared_->setTrack({});
+            shared_->clearOverlay();
+        }
         refreshDevices();
         refreshRecordings();
         refreshUsb();
@@ -474,14 +721,10 @@ void CameraStudio::setRecordError(const QString &code) {
 void CameraStudio::startRecording() {
     if (recording_) return;
     if (!available_) { setRecordError(StudioRecorder::built() ? QStringLiteral("noencoder") : QStringLiteral("unavailable")); return; }
-    QString dir;
-    if (storageMode_ == 1) {
-        refreshUsb();
-        if (usbTargets_.isEmpty()) { setRecordError(QStringLiteral("nousb")); return; }
-        dir = QDir(usbTargets_.first().toMap().value(QStringLiteral("path")).toString()).filePath(QStringLiteral("OpenCruise"));
-    } else {
-        dir = internalDir_;
-    }
+    const QString dir = outputDir();
+    if (dir.isEmpty()) { setRecordError(QStringLiteral("nousb")); return; }
+    player_->close();      // 再生と録画は同時にしない(エンコードとデコードで重くなる)
+    recordStartMs_ = -1;
     QDir().mkpath(dir);
     if (QStorageInfo(dir).bytesAvailable() < kMinFreeBytes) { setRecordError(QStringLiteral("full")); return; }
     recordDir_ = dir;
@@ -496,7 +739,9 @@ void CameraStudio::startRecording() {
     spaceTimer_.start();
     const QVariantMap params{{QStringLiteral("dir"), dir}, {QStringLiteral("width"), videoWidth()},
                              {QStringLiteral("height"), videoHeight()}, {QStringLiteral("fps"), videoFps()},
-                             {QStringLiteral("bitrate"), videoBitrate()}, {QStringLiteral("segmentSeconds"), segmentMinutes_ * 60}};
+                             {QStringLiteral("bitrate"), videoBitrate()}, {QStringLiteral("segmentSeconds"), segmentMinutes_ * 60},
+                             {QStringLiteral("audio"), recordAudio_},
+                             {QStringLiteral("micDevice"), micDevice_ ? micDevice_() : QStringLiteral("default")}};
     log::info("STUDIO", QStringLiteral("start recording to %1 (%2)").arg(dir, videoSummary()));
     QMetaObject::invokeMethod(recorder_, [r = recorder_, params]() { r->start(params); }, Qt::QueuedConnection);
 }
@@ -512,6 +757,8 @@ void CameraStudio::onRecorderFailed(const QString &code, const QString &detail) 
     if (recording_) {
         // start() の段階で失敗したときは stopped が来ないので、ここで戻す
         recording_ = false;
+        recordStartMs_ = -1;
+        log_.close();
         spaceTimer_.stop();
         updateSources();
     }
@@ -532,17 +779,52 @@ void CameraStudio::checkFreeSpace() {
 void CameraStudio::refreshRecordings() {
     QVariantList list;
     QDir dir(internalDir_);
-    const QFileInfoList files = dir.entryInfoList({QStringLiteral("*.mp4")}, QDir::Files, QDir::Time);
+    const QFileInfoList files = dir.entryInfoList({QStringLiteral("*.mp4"), QStringLiteral("*.jpg")}, QDir::Files, QDir::Time);
+    QStringList missing;
     for (const QFileInfo &f : files) {
-        list << QVariantMap{{QStringLiteral("path"), f.absoluteFilePath()}, {QStringLiteral("file"), f.fileName()},
+        const QString path = f.absoluteFilePath();
+        const bool busy = recording_ && path == recordFile_;
+        const QStringList extra = StudioLog::siblings(path);
+        const QString thumb = thumbPath(path);
+        const bool hasThumb = QFileInfo::exists(thumb);
+        if (!hasThumb && !busy) missing << path;
+        list << QVariantMap{{QStringLiteral("path"), path}, {QStringLiteral("file"), f.fileName()},
+                            {QStringLiteral("photo"), f.suffix() == QLatin1String("jpg")},
+                            {QStringLiteral("thumb"), hasThumb ? QUrl::fromLocalFile(thumb).toString() : QString()},
+                            {QStringLiteral("url"), QUrl::fromLocalFile(path).toString()},
+                            {QStringLiteral("track"), extra.contains(path.chopped(4) + QStringLiteral(".gpx"))},
+                            {QStringLiteral("log"), extra.contains(path.chopped(4) + QStringLiteral(".csv"))},
                             {QStringLiteral("size"), double(f.size())},
                             {QStringLiteral("date"), f.lastModified().toString(QStringLiteral("yyyy/MM/dd HH:mm"))},
-                            {QStringLiteral("recording"), recording_ && f.absoluteFilePath() == recordFile_}};
+                            {QStringLiteral("recording"), busy}};
     }
+    if (!recording_) makeThumbnails(missing);
     recordings_ = list;
     QDir().mkpath(internalDir_);
     internalFree_ = double(QStorageInfo(internalDir_).bytesAvailable());
     emit recordingsChanged();
+}
+
+QString CameraStudio::thumbPath(const QString &file) const {
+    return QDir(internalDir_).filePath(QStringLiteral(".thumbs/%1.jpg").arg(QFileInfo(file).fileName()));
+}
+
+// 一覧の小さな画像を作る(別のスレッド。できたら一覧を読み直す)。作れなかったファイルは、アプリを動かしている間は試し直さない
+void CameraStudio::makeThumbnails(const QStringList &files) {
+    for (const QString &file : files) {
+        if (thumbBusy_.contains(file)) continue;
+        thumbBusy_.insert(file);
+        const QString thumb = thumbPath(file);
+        QDir().mkpath(QFileInfo(thumb).absolutePath());
+        thumbPool_.start([this, file, thumb]() {
+            const bool ok = StudioPlayer::makeThumbnail(file, thumb);
+            QMetaObject::invokeMethod(this, [this, file, ok]() {
+                if (!ok) { log::warn("STUDIO", QStringLiteral("no thumbnail for %1").arg(file)); return; }
+                thumbBusy_.remove(file);
+                refreshRecordings();
+            }, Qt::QueuedConnection);
+        });
+    }
 }
 
 void CameraStudio::refreshUsb() {
@@ -568,7 +850,13 @@ bool CameraStudio::deleteRecording(const QString &path) {
     const QFileInfo info(path);
     // 本体の保存先の中だけ。録画中のファイルは消さない
     if (QDir(info.absolutePath()) != QDir(internalDir_) || (recording_ && info.absoluteFilePath() == recordFile_)) return false;
+    if (player_->file() == path) player_->close();
+    const QStringList extra = StudioLog::siblings(path);
     const bool ok = QFile::remove(path);
+    if (ok) {
+        for (const QString &f : extra) QFile::remove(f);
+        QFile::remove(thumbPath(path));
+    }
     log::info("STUDIO", QStringLiteral("delete %1: %2").arg(path, ok ? QStringLiteral("ok") : QStringLiteral("failed")));
     refreshRecordings();
     return ok;
@@ -581,7 +869,7 @@ void CameraStudio::exportRecordings(const QStringList &paths, const QString &usb
         const QVariantMap m = v.toMap();
         if (m.value(QStringLiteral("recording")).toBool()) continue;   // 録画中のファイルはまだ書き出さない
         const QString p = m.value(QStringLiteral("path")).toString();
-        if (paths.isEmpty() || paths.contains(p)) files << p;
+        if (paths.isEmpty() || paths.contains(p)) files << StudioLog::siblings(p) << p;   // 記録は動画より先に(消すときに名前を頼りにするので)
     }
     if (files.isEmpty()) { finishExport(QStringLiteral("error"), QStringLiteral("nothing")); return; }
     const QString dest = QDir(usbPath).filePath(QStringLiteral("OpenCruise"));
@@ -598,8 +886,10 @@ void CameraStudio::exportRecordings(const QStringList &paths, const QString &usb
     exportCancel_ = std::make_shared<std::atomic_bool>(false);
     auto cancel = exportCancel_;
     const bool removeAfter = deleteAfterExport_;
+    QStringList thumbs;
+    for (const QString &f : std::as_const(files)) thumbs << thumbPath(f);
     log::info("STUDIO", QStringLiteral("export %1 files (%2 bytes) to %3").arg(files.size()).arg(total).arg(dest));
-    exportThread_ = QThread::create([this, files, dest, total, cancel, removeAfter]() {
+    exportThread_ = QThread::create([this, files, thumbs, dest, total, cancel, removeAfter]() {
         qint64 done = 0;
         int count = 0;
         QString error;
@@ -623,8 +913,8 @@ void CameraStudio::exportRecordings(const QStringList &paths, const QString &usb
             out.close();
             if (!error.isEmpty()) { QFile::remove(out.fileName()); break; }
             if (!QFile::rename(out.fileName(), target)) { error = QStringLiteral("write"); QFile::remove(out.fileName()); break; }
-            ++count;
-            if (removeAfter) QFile::remove(path);
+            if (!path.endsWith(QLatin1String(".gpx")) && !path.endsWith(QLatin1String(".csv"))) ++count;
+            if (removeAfter && QFile::remove(path)) QFile::remove(thumbs.value(files.indexOf(path)));
         }
         ::sync();
         const QString state = error.isEmpty() ? QStringLiteral("done") : (error == QLatin1String("canceled") ? QStringLiteral("canceled") : QStringLiteral("error"));

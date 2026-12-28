@@ -24,6 +24,8 @@ QT_APPLIANCE_QT = " \
 # カメラ画面の録画(アプリが GStreamer を直接使う: appsrc → videoconvert → H.264 → h264parse → mp4mux → filesink)には、
 # app(base)・isomp4(good の mp4mux)・videoparsersbad(bad の h264parse)と、エンコーダー(bad の openh264 / va。
 # どちらも recipes-multimedia/gstreamer の bbappend で有効にする)が要る。
+# 録音(動画に入れる音)と、録画した動画の再生(playbin → qtdemux → openh264dec / va・AAC → appsink)には、
+# AAC のエンコーダー・デコーダー(bad の fdkaac。bbappend で有効にする)と、aacparse(good の audioparsers)が要る。
 # QAudioOutput(QMediaPlayer の出力)は autoaudiosink(good の autodetect)を、GstPlay は scaletempo(good の audiofx)を要る。
 
 # 無いと「Could not find the autoaudiosink GStreamer element」「scaletempo element not available」と出て、そのあとアプリが libgobject で落ちた。
@@ -38,6 +40,7 @@ QT_APPLIANCE_GST = " \
     gstreamer1.0-plugins-good-autodetect gstreamer1.0-plugins-good-audiofx \
     gstreamer1.0-plugins-good-isomp4 gstreamer1.0-plugins-bad-videoparsersbad \
     gstreamer1.0-plugins-bad-openh264 gstreamer1.0-plugins-bad-va \
+    gstreamer1.0-plugins-bad-fdkaac \
 "
 
 

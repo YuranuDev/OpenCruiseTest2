@@ -30,6 +30,9 @@ Rectangle {
     property bool immersive: false
     // 下から出るメニュー(シート)が開いているか。フルスクリーンの切り替わりや画面の切り替えでは閉じる
     property bool menuOpen: false
+    // 編集モードで見せ方・続けて選ぶかを変える(初期画面の WidgetPages と同じ)
+    property string aaEditLook: "half"
+    property bool aaMultiSelect: false
     onImmersiveChanged: { menuOpen = false; aaEditing = false; aaEditPanel = "widgets" }
     onShowAaChanged: { menuOpen = false; aaEditing = false; aaEditPanel = "widgets" }
     // Android Auto 画面のウィジェットの編集モード
@@ -37,9 +40,30 @@ Rectangle {
     property string aaEditPanel: "widgets"
     readonly property bool themePreviewActive: root.showAa ? root.aaEditing : launcher.themePreviewActive
     readonly property bool themePreviewNight: root.showAa ? aaEditBar.editNight : launcher.themePreviewNight
-    onAaEditingChanged: if (aaEditing) {
-        aaEditBar.editNight = androidAuto.nightActive
-        aaEditBar.expanded = true
+    onAaEditingChanged: {
+        aaMultiSelect = false
+        if (aaEditing) {
+            aaEditBar.editNight = androidAuto.nightActive
+            aaEditLook = "half"
+            aaHistory.begin()
+        } else {
+            aaWidgets.clearSelection()
+            aaHistory.end()
+        }
+    }
+    // Android Auto 画面の編集の「元に戻す」(ウィジェットと、映像の場所・大きさ)
+    EditHistory {
+        id: aaHistory
+        capture: function() {
+            return { corner: widgetStore.aaCorner, cols: widgetStore.aaCols, rows: widgetStore.aaRows, widgets: aaWidgets.layoutList() }
+        }
+        restore: function(s) {
+            widgetStore.aaCorner = s.corner
+            widgetStore.aaCols = s.cols
+            widgetStore.aaRows = s.rows
+            aaWidgets.applyLayout(s.widgets)
+            aaWidgets.saveLayout()
+        }
     }
     function openThemeEditor() {
         root.menuOpen = false
@@ -75,11 +99,15 @@ Rectangle {
             } catch (e) { /* 未保存・壊れている場合は初期配置 */ }
             return defaultWidgets
         }
-        function savePage(index, list) { widgetStore.aaLayoutJson = JSON.stringify({ version: 1, widgets: list }) }
+        function savePage(index, list, tag) {
+            widgetStore.aaLayoutJson = JSON.stringify({ version: 1, widgets: list })
+            aaHistory.note(tag)
+        }
         function resetAll() {
             widgetStore.aaLayoutJson = ""
             aaWidgets.loadLayout()
             aaWidgets.revision++
+            aaHistory.note("")
         }
     }
 
@@ -110,28 +138,30 @@ Rectangle {
             top: parent.top; left: parent.left; right: parent.right
             topMargin: Theme.margin * 1.5; leftMargin: Theme.margin * 1.5; rightMargin: Theme.margin * 1.5
         }
-        // ヘッダー高は固定し、編集バー自身をその下へ重ねる。
         height: 52
         z: root.aaEditing ? 17 : 0
         opacity: root.aaFade
         visible: root.aaFade > 0 && !root.immersive
 
-        // 編集モードの間は、ステータスバーの代わりに編集用のバーを出す
-        WidgetEditBar {
-            id: aaEditBar
-            anchors { top: parent.top; left: parent.left; right: parent.right }
-            height: root.aaEditing && aaEditBar.expanded ? Math.max(128, Math.round(136 * Theme.uiScale)) : 52
-            Behavior on height { NumberAnimation { duration: 160; easing.type: Easing.OutCubic } }
-            z: 2
-            opacity: root.aaEditing ? 1 : 0
-            visible: opacity > 0
-            Behavior on opacity { NumberAnimation { duration: 180 } }
-            area: aaWidgets
-            onAddRequested: aaPicker.show()
-            onSettingsRequested: (entries) => root.openAaSettingsFor(entries)
-            panelMode: root.aaEditPanel
-            onPanelModeRequested: (mode) => root.aaEditPanel = mode
-            onDoneRequested: { root.aaEditing = false; root.aaEditPanel = "widgets" }
+        // 編集モードの見出しと「完了」(操作のバーは画面の下)
+        Row {
+            anchors { left: parent.left; verticalCenter: parent.verticalCenter }
+            spacing: 8 * Theme.uiScale
+            visible: root.aaEditing
+            MaterialIcon { anchors.verticalCenter: parent.verticalCenter; name: "edit"; size: 28; color: Theme.accent }
+            Text {
+                anchors.verticalCenter: parent.verticalCenter
+                font.family: Theme.fontFamily
+                font.pixelSize: 20
+                font.bold: true
+                color: Theme.textPrimary
+                text: aaWidgets.selection.length > 0 ? aaWidgets.selection.length + " 個選択" : "Android Auto 画面の編集中"
+            }
+        }
+        EditDoneButton {
+            anchors { right: parent.right; verticalCenter: parent.verticalCenter }
+            visible: root.aaEditing
+            onClicked: root.aaEditing = false
         }
 
         ConnectionBadge {
@@ -185,7 +215,8 @@ Rectangle {
             leftMargin: root.immersive ? 0 : Theme.margin * 1.5
             rightMargin: root.immersive ? 0 : Theme.margin * 1.5
             // 下端はメニューのつまみ(edgeHandle)の分だけ空ける
-            bottomMargin: root.immersive ? 0 : edgeHandle.height + 4
+            // 編集モードの間は、下の編集用のバーの分も空ける(ウィジェットに重ねない)
+            bottomMargin: root.immersive ? 0 : root.aaEditing ? aaEditBar.height + Theme.margin * 2.5 : edgeHandle.height + 4
         }
 
         // ウィジェット(映像の場所以外のマス)。フルスクリーン中は隠す(動き続けるので、警告音などはそのまま)
@@ -199,7 +230,9 @@ Rectangle {
             showEmptyState: false
             editMode: root.aaEditing && root.aaEditPanel === "widgets"
             onSettingsRequested: (wid) => aaSettings.show(wid)
-            onPickerRequested: aaPicker.show()
+            onPickerRequested: (cell) => aaPicker.show(cell)
+            editLook: root.aaEditLook
+            multiSelect: root.aaMultiSelect
         }
 
         // Android Auto 表示領域(フルスクリーンでないときは、選んだ角のマスに置く)
@@ -399,6 +432,7 @@ Rectangle {
                 widgetStore.aaCorner = corner
                 widgetStore.aaCols = cols
                 widgetStore.aaRows = rows
+                aaHistory.note("")
             }
             readonly property int col: (corner === 1 || corner === 3) ? aaWidgets.cols - cols : 0
             readonly property int row: corner >= 2 ? aaWidgets.rows - rows : 0
@@ -416,6 +450,29 @@ Rectangle {
             Behavior on height { NumberAnimation { duration: 120; easing.type: Easing.OutCubic } }
         }
 
+    }
+
+    // ---- Android Auto 画面の編集用のバー(下) ----
+    WidgetEditBar {
+        id: aaEditBar
+        z: 17
+        anchors { left: parent.left; right: parent.right; bottom: parent.bottom
+                  leftMargin: Theme.margin * 1.5; rightMargin: Theme.margin * 1.5; bottomMargin: Theme.margin * 1.5 }
+        height: Math.max(76, root.height * 0.15)
+        opacity: root.aaEditing && root.showAa ? 1 : 0
+        visible: opacity > 0
+        enabled: root.aaEditing
+        Behavior on opacity { NumberAnimation { duration: 180 } }
+        area: aaWidgets
+        history: aaHistory
+        editLook: root.aaEditLook
+        onEditLookRequested: (look) => root.aaEditLook = look
+        multiSelect: root.aaMultiSelect
+        onMultiSelectRequested: (on) => root.aaMultiSelect = on
+        onAddRequested: aaPicker.show(null)
+        onSettingsRequested: (entries) => root.openAaSettingsFor(entries)
+        panelMode: root.aaEditPanel
+        onPanelModeRequested: (mode) => root.aaEditPanel = mode
     }
 
     // ---- Android Auto 画面のウィジェットの設定ダイアログ・追加パネル ----
@@ -448,7 +505,7 @@ Rectangle {
         anchors { left: parent.left; right: parent.right; bottom: parent.bottom }
         height: 28
         z: 10
-        visible: (root.immersive || root.showAa) && !root.menuOpen
+        visible: (root.immersive || root.showAa) && !root.menuOpen && !root.aaEditing
         opacity: root.immersive ? 1 : root.aaFade
         onPositionChanged: (mouse) => { if (pressed && mouse.y < -30) root.menuOpen = true }
         onClicked: root.menuOpen = true

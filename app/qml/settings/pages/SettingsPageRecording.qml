@@ -96,6 +96,39 @@ SettingsPage {
     }
 
     SettingsSection {
+        title: "録音・記録"
+        icon: "mic"
+
+        SettingsRow {
+            label: "車内の音を録音する"
+            description: cameraStudio.audioAvailable ? "マイク(設定 > 音 > マイク で選んだもの)の音を動画に入れます。同乗者の会話も入ります。カメラ画面のマイクのボタンでも切り替えられます"
+                                                     : "この環境では録音できません(音のエンコーダーが見つかりません)。動画だけを録画します"
+            SettingsSwitch {
+                enabled: cameraStudio.audioAvailable
+                opacity: enabled ? 1 : 0.5
+                checked: cameraStudio.recordAudio && cameraStudio.audioAvailable
+                onToggled: (value) => cameraStudio.recordAudio = value
+            }
+        }
+        SettingsRow {
+            label: "軌跡と車のデータを残す"
+            description: "動画と同じ名前で、走った軌跡(.gpx。地図アプリで開けます)と、車速・回転数など(.csv。表計算ソフトで開けます)を保存します。動画と一緒に書き出し・削除します"
+            SettingsSwitch {
+                checked: cameraStudio.recordLog
+                onToggled: (value) => cameraStudio.recordLog = value
+            }
+        }
+        SettingsRow {
+            label: "地点を通ったらラップを区切る"
+            description: cameraStudio.lapPointSet ? "カメラ画面で決めた地点を通るたびに、ラップを区切ります" : "カメラ画面で「タイマー(ラップ)」を置き、その設定で地点を決めると使えます"
+            SettingsSwitch {
+                checked: cameraStudio.lapAuto
+                onToggled: (value) => cameraStudio.lapAuto = value
+            }
+        }
+    }
+
+    SettingsSection {
         title: "保存先"
         icon: "save"
 

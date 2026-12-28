@@ -6,6 +6,11 @@
 
 #include "StudioScene.h"
 #include "core/Log.h"
+#ifdef OPENCRUISE_WITH_ALSA
+#include "audio/AlsaAudio.h"
+#else
+namespace opencruise::alsa { class SharedCapture {}; }   // 録音なしのビルド
+#endif
 
 #include <QDateTime>
 #include <QDir>
@@ -26,6 +31,7 @@
 namespace opencruise {
 
 namespace {
+[[maybe_unused]] constexpr int kMicRate = 16000;   // マイクの音(alsa::Capture)の形式
 #ifdef OPENCRUISE_WITH_GST
 void ensureGst() {
     static bool done = false;
@@ -53,6 +59,12 @@ QString encoderDescription(const QString &name, int bitrateKbps, int fps) {
         return QStringLiteral("openh264enc bitrate=%1 gop-size=%2 rate-control=bitrate complexity=low").arg(bitrateKbps * 1000).arg(gop);
     return QStringLiteral("x264enc bitrate=%1 key-int-max=%2 tune=zerolatency speed-preset=veryfast").arg(bitrateKbps).arg(gop);
 }
+
+// 音のエンコーダーごとの設定。AAC の方が再生できる機器が多いので先に探す
+QString audioDescription(const QString &name) {
+    if (name == QLatin1String("opusenc")) return QStringLiteral("audio/x-raw,rate=48000,channels=1 ! opusenc bitrate=64000 ! opusparse");
+    return QStringLiteral("%1 bitrate=64000 ! aacparse").arg(name);
+}
 #endif
 } // namespace
 
@@ -68,6 +80,7 @@ StudioRecorder::~StudioRecorder() {
         timer_.stop();
         closeFile();
     }
+    closeMic();
 }
 
 bool StudioRecorder::built() {
@@ -89,6 +102,86 @@ QString StudioRecorder::findEncoder() {
         if (hasElement(name)) return QString::fromLatin1(name);
 #endif
     return QString();
+}
+
+QString StudioRecorder::findAudioEncoder() {
+#if defined(OPENCRUISE_WITH_GST) && defined(OPENCRUISE_WITH_ALSA)
+    ensureGst();
+    if (!hasElement("audioconvert") || !hasElement("audioresample")) return QString();
+    if (hasElement("aacparse"))
+        for (const char *name : {"fdkaacenc", "voaacenc", "avenc_aac"})
+            if (hasElement(name)) return QString::fromLatin1(name);
+    if (hasElement("opusenc") && hasElement("opusparse")) return QStringLiteral("opusenc");
+#endif
+    return QString();
+}
+
+// ---------------------------------------------------------------- 録音
+void StudioRecorder::openMic(const QString &device) {
+#ifdef OPENCRUISE_WITH_ALSA
+    mic_ = std::make_unique<alsa::SharedCapture>(
+        device,
+        [this](const QByteArray &pcm) {
+            QMutexLocker lock(&micMutex_);
+            if (micData_.size() < kMicRate * 2 * 5) micData_ += pcm;   // 取り出しが止まっても、ためるのは 5 秒まで
+        },
+        [this](const QString &error) {   // マイクのスレッドから。録画は無音のまま続ける
+            log::warn("STUDIO", QStringLiteral("microphone stopped: %1").arg(error));
+            emit audioState(QStringLiteral("nomic"));
+        });
+    if (!mic_->start()) {
+        log::warn("STUDIO", QStringLiteral("cannot open the microphone: %1").arg(mic_->error()));
+        mic_.reset();
+    }
+#else
+    Q_UNUSED(device)
+#endif
+}
+void StudioRecorder::closeMic() {
+    mic_.reset();
+    QMutexLocker lock(&micMutex_);
+    micData_.clear();
+}
+
+void StudioRecorder::pushAudio() {
+#ifdef OPENCRUISE_WITH_GST
+    if (audiosrc_ == nullptr) return;
+    QByteArray data;
+    {
+        QMutexLocker lock(&micMutex_);
+        data.swap(micData_);
+    }
+    // 映像の時計より 0.4 秒より遅れたら(マイクが来ない・切れた)、無音で埋めて追いつく。逆に 0.4 秒進んだら捨てて合わせる
+    const qint64 now = fileClock_.elapsed() * kMicRate / 1000;
+    const qint64 end = audioSamples_ + data.size() / 2;
+    if (end < now - kMicRate * 4 / 10) data.append(QByteArray(int(now - end) * 2, '\0'));
+    else if (end > now + kMicRate * 4 / 10) data.truncate(std::max<qint64>(0, now - audioSamples_) * 2);
+    if (data.isEmpty()) return;
+    const qint64 samples = data.size() / 2;
+    GstBuffer *buffer = gst_buffer_new_allocate(nullptr, gsize(data.size()), nullptr);
+    gst_buffer_fill(buffer, 0, data.constData(), gsize(data.size()));
+    GST_BUFFER_PTS(buffer) = gst_util_uint64_scale(guint64(audioSamples_), GST_SECOND, kMicRate);
+    GST_BUFFER_DURATION(buffer) = gst_util_uint64_scale(guint64(samples), GST_SECOND, kMicRate);
+    audioSamples_ += samples;
+    gst_app_src_push_buffer(GST_APP_SRC(static_cast<GstElement *>(audiosrc_)), buffer);
+#endif
+}
+
+void StudioRecorder::snapshot(const QVariantMap &params) {
+    const QString dir = params.value(QStringLiteral("dir")).toString();
+    QImage image(std::clamp(params.value(QStringLiteral("width"), 1280).toInt(), 160, 3840),
+                 std::clamp(params.value(QStringLiteral("height"), 720).toInt(), 120, 2160), QImage::Format_RGB32);
+    QString file;
+    if (QDir().mkpath(dir) && !image.isNull()) {
+        compose(image);
+        const QString base = QStringLiteral("OpenCruise_%1").arg(QDateTime::currentDateTime().toString(QStringLiteral("yyyyMMdd_HHmmss")));
+        file = QDir(dir).filePath(base + QStringLiteral(".jpg"));
+        for (int n = 2; QFileInfo::exists(file); ++n) file = QDir(dir).filePath(QStringLiteral("%1_%2.jpg").arg(base).arg(n));
+        if (!image.save(file, "JPG", 92)) file.clear();
+    }
+    if (file.isEmpty()) log::warn("STUDIO", QStringLiteral("cannot save a photo to %1").arg(dir));
+    else log::info("STUDIO", QStringLiteral("photo saved: %1").arg(file));
+    emit photoSaved(file);
 }
 
 void StudioRecorder::start(const QVariantMap &params) {
@@ -116,7 +209,19 @@ void StudioRecorder::start(const QVariantMap &params) {
     }
     canvas_ = QImage(width_, height_, QImage::Format_RGB32);   // メモリ上は B,G,R,X の順 = GStreamer の BGRx
     frames_ = dropped_ = 0;
-    if (!openFile()) return;
+    audio_ = params.value(QStringLiteral("audio")).toBool();
+    audioEncoder_ = audio_ ? findAudioEncoder() : QString();
+    QString audioResult = QStringLiteral("off");
+    if (audio_ && audioEncoder_.isEmpty()) {
+        audio_ = false;
+        audioResult = QStringLiteral("noencoder");
+    } else if (audio_) {
+        openMic(params.value(QStringLiteral("micDevice")).toString());
+        audio_ = mic_ != nullptr;   // 開けなければ、音なしで録画する
+        audioResult = audio_ ? QStringLiteral("on") : QStringLiteral("nomic");
+    }
+    emit audioState(audioResult);
+    if (!openFile()) { closeMic(); return; }
     running_ = true;
     clock_.start();
     timer_.start(std::max(1, int(std::lround(1000.0 / fps_))));
@@ -136,9 +241,15 @@ bool StudioRecorder::openFile() {
         "appsrc name=src is-live=true format=time do-timestamp=false block=false max-bytes=%1 "
         "caps=video/x-raw,format=BGRx,width=%2,height=%3,framerate=%4/1 "
         "! queue leaky=downstream max-size-buffers=8 max-size-bytes=0 max-size-time=0 "
-        "! videoconvert ! %5 ! h264parse ! mp4mux fragment-duration=1000 ! filesink location=\"%6\" sync=false")
+        "! videoconvert ! %5 ! h264parse ! queue max-size-buffers=0 max-size-bytes=0 max-size-time=3000000000 "
+        "! mp4mux name=mux fragment-duration=1000 ! filesink location=\"%6\" sync=false %7")
         .arg(qint64(width_) * height_ * 4 * 4).arg(width_).arg(height_).arg(fps_)
-        .arg(encoderDescription(encoder_, bitrate_, fps_), location);
+        .arg(encoderDescription(encoder_, bitrate_, fps_), location,
+             audio_ ? QStringLiteral("appsrc name=asrc is-live=true format=time do-timestamp=false block=false max-bytes=640000 "
+                                     "caps=audio/x-raw,format=S16LE,rate=%1,channels=1,layout=interleaved "
+                                     "! queue max-size-buffers=0 max-size-bytes=0 max-size-time=3000000000 "
+                                     "! audioconvert ! audioresample ! %2 ! mux.").arg(kMicRate).arg(audioDescription(audioEncoder_))
+                    : QString());
     GError *error = nullptr;
     GstElement *pipeline = gst_parse_launch(desc.toUtf8().constData(), &error);
     if (pipeline == nullptr || error != nullptr) {
@@ -160,10 +271,17 @@ bool StudioRecorder::openFile() {
     }
     pipeline_ = pipeline;
     appsrc_ = src;
+    audiosrc_ = audio_ ? gst_bin_get_by_name(GST_BIN(pipeline), "asrc") : nullptr;
+    audioSamples_ = 0;
+    {
+        QMutexLocker lock(&micMutex_);
+        micData_.clear();
+    }
     fileFrames_ = 0;
     fileClock_.start();
-    log::info("STUDIO", QStringLiteral("recording %1 (%2x%3 %4fps %5kbps, %6)")
-                            .arg(file_).arg(width_).arg(height_).arg(fps_).arg(bitrate_).arg(encoder_));
+    log::info("STUDIO", QStringLiteral("recording %1 (%2x%3 %4fps %5kbps, %6, audio: %7)")
+                            .arg(file_).arg(width_).arg(height_).arg(fps_).arg(bitrate_)
+                            .arg(encoder_, audio_ ? audioEncoder_ : QStringLiteral("none")));
     emit started(file_, encoder_);
     return true;
 #else
@@ -177,6 +295,7 @@ void StudioRecorder::closeFile() {
     auto *pipeline = static_cast<GstElement *>(pipeline_);
     auto *src = static_cast<GstElement *>(appsrc_);
     if (src != nullptr) gst_app_src_end_of_stream(GST_APP_SRC(src));
+    if (audiosrc_ != nullptr) gst_app_src_end_of_stream(GST_APP_SRC(static_cast<GstElement *>(audiosrc_)));
     // 最後の区切りまで書き終わるのを待つ(EOS かエラー。最大 5 秒)
     GstBus *bus = gst_element_get_bus(pipeline);
     GstMessage *msg = gst_bus_timed_pop_filtered(bus, 5 * GST_SECOND,
@@ -186,9 +305,11 @@ void StudioRecorder::closeFile() {
     gst_object_unref(bus);
     gst_element_set_state(pipeline, GST_STATE_NULL);
     if (src != nullptr) gst_object_unref(src);
+    if (audiosrc_ != nullptr) gst_object_unref(static_cast<GstElement *>(audiosrc_));
     gst_object_unref(pipeline);
     pipeline_ = nullptr;
     appsrc_ = nullptr;
+    audiosrc_ = nullptr;
     log::info("STUDIO", QStringLiteral("closed %1 (%2 frames)").arg(file_).arg(fileFrames_));
     emit fileFinished(file_);
 #endif
@@ -199,6 +320,7 @@ void StudioRecorder::stop() {
     running_ = false;
     timer_.stop();
     closeFile();
+    closeMic();
     log::info("STUDIO", QStringLiteral("recording stopped (%1 frames, %2 dropped)").arg(frames_).arg(dropped_));
     emit stopped();
 }
@@ -211,12 +333,15 @@ void StudioRecorder::finishWithError(const QString &code, const QString &detail)
         auto *pipeline = static_cast<GstElement *>(pipeline_);
         gst_element_set_state(pipeline, GST_STATE_NULL);
         if (appsrc_ != nullptr) gst_object_unref(static_cast<GstElement *>(appsrc_));
+        if (audiosrc_ != nullptr) gst_object_unref(static_cast<GstElement *>(audiosrc_));
         gst_object_unref(pipeline);
         pipeline_ = nullptr;
         appsrc_ = nullptr;
+        audiosrc_ = nullptr;
         emit fileFinished(file_);
     }
 #endif
+    closeMic();
     log::warn("STUDIO", QStringLiteral("recording failed: %1 %2").arg(code, detail));
     emit failed(code, detail);
     emit stopped();
@@ -244,8 +369,9 @@ void StudioRecorder::tick() {
     // 区切り
     if (segmentSeconds_ > 0 && fileClock_.elapsed() >= qint64(segmentSeconds_) * 1000) {
         closeFile();
-        if (!openFile()) { running_ = false; timer_.stop(); emit stopped(); return; }
+        if (!openFile()) { running_ = false; timer_.stop(); closeMic(); emit stopped(); return; }
     }
+    pushAudio();
 
     compose(canvas_);
     const guint64 pts = guint64(fileClock_.nsecsElapsed());
@@ -308,6 +434,10 @@ void StudioRecorder::compose(QImage &image) {
                 else { const qreal w = r.height() * ia; dst = QRectF(r.x() + (r.width() - w) / 2, r.y(), w, r.height()); }
                 p.drawImage(dst, img);
             }
+            continue;
+        }
+        if (item.painted()) {
+            overlay_.paint(p, r, item, shared_->live(item.id));
             continue;
         }
         QString text;

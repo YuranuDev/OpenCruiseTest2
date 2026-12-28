@@ -183,4 +183,26 @@ private:
     QString error_;
 };
 
+/**
+ * @brief マイクを複数の所で同時に使うための録音。使い方は Capture と同じ。
+ * ALSA の機器は 1 つのアプリからでも 2 回は開けないことが多いので、同じ機器の Capture を 1 つだけ開いて、届いた音を全員へ配る
+ * (Android Auto の音声入力と、カメラ画面の録音を同時に使えるように)。最後の 1 つが stop() したら機器を閉じる。
+ */
+class SharedCapture {
+public:
+    SharedCapture(QString device, std::function<void(const QByteArray &)> onData, std::function<void(const QString &)> onError);
+    ~SharedCapture();
+    bool start();
+    void stop();
+    QString error() const { return error_; }
+
+private:
+    struct Hub;
+    QString device_;
+    std::function<void(const QByteArray &)> onData_;
+    std::function<void(const QString &)> onError_;
+    std::shared_ptr<Hub> hub_;
+    QString error_;
+};
+
 } // namespace opencruise::alsa

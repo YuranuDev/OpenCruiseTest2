@@ -55,6 +55,8 @@ qt_add_executable(opencruise
     src/camera/CameraStudio.cpp
     src/camera/StudioCameraWorker.cpp
     src/camera/StudioRecorder.cpp
+    src/camera/StudioLog.cpp
+    src/camera/StudioPlayer.cpp
     src/audio/AudioSettings.cpp
     src/display/BrightnessController.cpp
     src/core/BootManager.cpp
@@ -66,6 +68,7 @@ qt_add_executable(opencruise
     src/notification/NotificationHistoryModel.cpp
     src/audio/SystemSound.cpp
     src/vehicle/VehicleDataManager.cpp
+    src/vehicle/MotionData.cpp
     src/vehicle/EcuData.cpp
     src/system/SystemStats.cpp
     src/system/ShutdownManager.cpp
@@ -92,6 +95,8 @@ qt_add_qml_module(opencruise
     SOURCES
         src/androidauto/VideoSurfaceItem.h
         src/androidauto/VideoSurfaceItem.cpp
+        src/camera/StudioOverlay.h
+        src/camera/StudioOverlay.cpp
     QML_FILES
         qml/Main.qml
         qml/theme/Theme.qml
@@ -101,6 +106,7 @@ qt_add_qml_module(opencruise
         qml/screens/VehicleScreen.qml
         qml/screens/CameraStudioScreen.qml
         qml/screens/CameraStudioItemPanel.qml
+        qml/screens/CameraStudioPlayer.qml
         qml/services/CameraStudioFeeder.qml
         qml/settings/SettingsCategory.qml
         qml/settings/SettingsCategoryButton.qml
@@ -132,7 +138,8 @@ qt_add_qml_module(opencruise
         qml/settings/pages/SettingsPageCamera.qml
         qml/settings/pages/SettingsPageRecording.qml
         qml/screens/ReverseCameraView.qml
-        qml/screens/GuideShapeControls.qml
+        qml/screens/GuideLines.qml
+        qml/screens/GuideAdjust.qml
         qml/screens/ShutdownScreen.qml
         qml/screens/SetupScreen.qml
         qml/settings/HardwareList.qml
@@ -179,6 +186,8 @@ qt_add_qml_module(opencruise
         qml/widgets/framework/WidgetHost.qml
         qml/widgets/framework/WidgetArea.qml
         qml/widgets/framework/WidgetEditBar.qml
+        qml/widgets/framework/EditDoneButton.qml
+        qml/widgets/framework/EditHistory.qml
         qml/widgets/decoration/DecorationStore.qml
         qml/widgets/decoration/DecorationLayer.qml
         qml/widgets/decoration/DecorationEditor.qml
@@ -238,7 +247,8 @@ target_include_directories(opencruise PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/src
     # qt_add_qml_module が生成する型登録コードは SOURCES のヘッダをファイル名だけで #include するため、
     # VideoSurfaceItem.h のあるフォルダも含める(自前のコードは src/ からの相対パスで #include する)
-    ${CMAKE_CURRENT_SOURCE_DIR}/src/androidauto)
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/androidauto
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/camera)
 target_link_libraries(opencruise PRIVATE
     Qt6::Core Qt6::Gui Qt6::Qml Qt6::Quick Qt6::QuickControls2 Qt6::Multimedia Qt6::Network
     opencruise_aa

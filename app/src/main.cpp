@@ -82,6 +82,7 @@
 #include "system/WifiManager.h"
 #include "system/HardwareSetup.h"
 #include "vehicle/VehicleDataManager.h"
+#include "vehicle/MotionData.h"
 #include "vehicle/EcuData.h"
 #include "core/Log.h"
 #include "notification/NotificationManager.h"
@@ -354,6 +355,16 @@ static int runApplication(int argc, char *argv[]) {
     opencruise::ThemeSettings themeSettings;   // 昼夜別テーマ・アクセント色・背景(模様・画像)
     opencruise::ReverseCamera reverseCamera;   // バックカメラ(バック信号での切り替え・UVC カメラ)
     opencruise::CameraStudio cameraStudio;     // カメラ画面(カメラ・日時・車の値・文字を配置して録画)
+    // 車の動き(舵角・ヨーレート・G・位置)。アシスト線と録画が使う。車速は、車両信号(今はダミー)を優先し、無ければ ECU の値
+    opencruise::MotionData motion;
+    motion.setSpeedReader([&can, &ecu](double &kmh, bool &mock) {
+        if (can.dataAvailable()) { kmh = can.speedKmh(); mock = can.mockGauges(); return true; }
+        if (ecu.has(QStringLiteral("ecuSpeed"))) { kmh = ecu.value(QStringLiteral("ecuSpeed")); mock = ecu.linkState() == QLatin1String("mock"); return true; }
+        return false;
+    });
+    cameraStudio.setMotion(&motion);
+    QObject::connect(&reverseCamera, &opencruise::ReverseCamera::reverseChanged, &motion,
+                     [&motion, &reverseCamera]() { motion.setReverse(reverseCamera.reverse()); });
     {
         const QString family = appSettings.fontFamily();
         const qint64 ms = lapMs();
@@ -386,6 +397,10 @@ static int runApplication(int argc, char *argv[]) {
     auto* audioSettings = new opencruise::AudioSettings(&app);
     opencruise::SystemSound systemSound(audioSettings); // 操作音・起動音(音量・出力先は「システム」の設定に従う)
     opencruise::BrightnessController brightnessController; // 画面の明るさ(バックライト or 暗幕。未対応環境でも動く)
+    // カメラ画面: 録音のマイクと、再生の音の出口(音楽と同じ機器・音量)
+    cameraStudio.setMicDevice([audioSettings]() { return audioSettings->alsaMicDevice(); });
+    cameraStudio.setPlaybackOutput([audioSettings]() { return audioSettings->alsaDevice(opencruise::AudioSettings::Music); },
+                                   [audioSettings]() { return audioSettings->gain(opencruise::AudioSettings::Music); });
     boot.report(QStringLiteral("audio"), opencruise::BootManager::Ready, msText(lapMs()));
     auto* androidAuto = new opencruise::AndroidAutoController(&app);
     androidAuto->setAudioSettings(audioSettings);
@@ -500,6 +515,7 @@ static int runApplication(int argc, char *argv[]) {
     engine.rootContext()->setContextProperty(QStringLiteral("themeSettings"), &themeSettings);
     engine.rootContext()->setContextProperty(QStringLiteral("reverseCamera"), &reverseCamera);
     engine.rootContext()->setContextProperty(QStringLiteral("cameraStudio"), &cameraStudio);
+    engine.rootContext()->setContextProperty(QStringLiteral("motion"), &motion);
 
     engine.rootContext()->setContextProperty(QStringLiteral("audioSettings"), audioSettings);
     engine.rootContext()->setContextProperty(QStringLiteral("systemSound"), &systemSound);

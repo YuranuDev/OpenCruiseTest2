@@ -6,10 +6,11 @@
 // 持ち上がる。移動中は WidgetArea が配置エリアを表示し、離すと最寄りの空きマスへスナップする。
 //
 // 編集モード(area.editMode)のとき: 中身の操作は受けず、上に編集用の表示(editLayer)を重ねる。
-//  - 名前(左下)と大きさ「3 x 2」(右下のつまみの左)、設定(左上)と削除(右上)の丸いボタン
+//  - 名前(左下)と大きさ「3 x 2」(右下)。選んだものにだけ、設定(左上)と削除(右上)の丸いボタンと、大きさのつまみ(右下)
+//  - 選んでいないものの中身は、area.editLook に合わせて半透明・枠だけにする(動かしている間は普通に見せる)
 //  - 右下のつまみをつかんで動かすと、マス単位で大きさを変える(最小・最大サイズの範囲で、隣のウィジェットには重ならない。
 //    離したときに保存)。つまんでいる間は、ほかのボタンを隠す
-//  - タップで選択/解除、少し動かすとすぐドラッグ(選択中の 1 つなら、選択中のものをまとめて動かす)
+//  - タップで選択/解除、ダブルタップで設定、少し動かすとすぐドラッグ(選択中の 1 つなら、選択中のものをまとめて動かす)
 //  - 押し間違えを防ぐため: 2 つのボタンは反対の角に離して置き、ドラッグ中は出さない。
 //    削除は 2 回押し(1 回目で赤い「削除」に広がり、0.4〜3 秒の間にもう一度押すと消す。押さなければ元に戻る)
 import QtQuick
@@ -42,6 +43,11 @@ Item {
     onGroupOffsetChanged: if (following) { snapAnim.stop(); x = tx + groupOffset.x; y = ty + groupOffset.y }
     onFollowingChanged: if (!following) snapTo(true)
     readonly property var item: loader.item
+    // 編集モードで、ボタンやつまみを出すか(選んだものだけ)
+    readonly property bool handles: selected && !lifting && !area.dragging
+    // 中身の濃さ
+    readonly property real contentOpacity: !editing || selected || lifting || area.resizeId === wid ? 1
+                                           : area.editLook === "frame" ? 0 : area.editLook === "half" ? 0.4 : 1
 
     // ---- 目標位置(グリッド → ピクセル) ----
     // 表示するマス。ドラッグ中に押しのけられている間は、仮の位置(area.tempPos)を使う
@@ -61,6 +67,10 @@ Item {
     // x / y は束縛せず、snapTo() で動かす(ドラッグ中は指に追従、離したらアニメーションでスナップ)
     function snapTo(animated) {
         if (animated && area.animReady) {
+            // 行き先は、ここで入れる(to: host.tx と束縛すると、onTxChanged の中ではまだ古い値のことがあり、
+            // 画面の幅が決まったときに、上段のウィジェットが画面の外に残ることがあった)
+            snapX.to = tx
+            snapY.to = ty
             snapAnim.restart()
         } else {
             snapAnim.stop()
@@ -74,8 +84,8 @@ Item {
 
     ParallelAnimation {
         id: snapAnim
-        NumberAnimation { target: host; property: "x"; to: host.tx; duration: 300; easing.type: Easing.OutBack; easing.overshoot: 0.8 }
-        NumberAnimation { target: host; property: "y"; to: host.ty; duration: 300; easing.type: Easing.OutBack; easing.overshoot: 0.8 }
+        NumberAnimation { id: snapX; target: host; property: "x"; duration: 300; easing.type: Easing.OutBack; easing.overshoot: 0.8 }
+        NumberAnimation { id: snapY; target: host; property: "y"; duration: 300; easing.type: Easing.OutBack; easing.overshoot: 0.8 }
     }
 
     // ---- 持ち上げ・移動・離す ----
@@ -166,6 +176,8 @@ Item {
         Loader {
             id: loader
             anchors.fill: parent
+            opacity: host.contentOpacity
+            Behavior on opacity { NumberAnimation { duration: 180 } }
             asynchronous: true
             sourceComponent: host.def ? host.def.component : null
             // 作っている途中の数を WidgetRegistry に知らせる(起動画面に「ウィジェット n / m」と出す)
@@ -223,7 +235,7 @@ Item {
 
             readonly property real u: Theme.uiScale
             // 丸いボタンの大きさ(小さいウィジェットでも、名前・大きさの表示と重ならない範囲で、押しやすい大きさ)
-            readonly property real btn: Math.max(28, 30 * u, Math.min(46 * u, Math.min(width * 0.3, height * 0.36)))
+            readonly property real btn: Math.max(32, 34 * u, Math.min(56 * u, Math.min(width * 0.32, height * 0.42)))
             readonly property real inset: Math.max(4, 6 * u)
             readonly property real labelH: Math.max(16, Math.min(24 * u, height * 0.22))
             // 低いウィジェット(1 マスの高さなど)では、名前・大きさを出さずにボタンだけにする(重ならないように)
@@ -239,7 +251,8 @@ Item {
                 anchors.fill: parent
                 radius: Theme.radius + 6
                 color: host.selected ? Qt.rgba(Theme.accent.r, Theme.accent.g, Theme.accent.b, 0.22)
-                                     : Qt.rgba(Theme.background.r, Theme.background.g, Theme.background.b, 0.35)
+                                     : Qt.rgba(Theme.background.r, Theme.background.g, Theme.background.b,
+                                               host.area.editLook === "normal" ? 0.2 : 0.1)
                 border.width: host.selected ? 3 : 1.5
                 border.color: host.selected ? Theme.accent : Theme.mix(Theme.panelBorder, Theme.textSecondary, 0.5)
                 Behavior on color { ColorAnimation { duration: 120 } }
@@ -269,7 +282,12 @@ Item {
                 }
                 onReleased: host.endLift()
                 onCanceled: host.endLift()
-                onClicked: if (!moved) host.area.toggleSelect(host.wid)
+                onClicked: if (!moved) host.area.tapSelect(host.wid)
+                onDoubleClicked: {
+                    if (moved || !host.def || !host.def.settings) return
+                    if (!host.selected) host.area.tapSelect(host.wid)
+                    host.area.settingsRequested(host.wid)
+                }
             }
 
             // 名前(左下)
@@ -278,7 +296,7 @@ Item {
                 visible: editLayer.roomForLabels
                 anchors { left: parent.left; bottom: parent.bottom; margins: editLayer.inset }
                 height: editLayer.labelH
-                width: Math.min(nameRow.implicitWidth + height * 0.7, parent.width - sizeTag.width - resizeHandle.width - 4 * editLayer.inset)
+                width: Math.min(nameRow.implicitWidth + height * 0.7, parent.width - sizeTag.width - (resizeHandle.visible ? resizeHandle.width : 0) - 4 * editLayer.inset)
                 radius: height / 2
                 color: host.selected ? Theme.accent : Qt.rgba(Theme.panel.r, Theme.panel.g, Theme.panel.b, 0.92)
                 border.color: host.selected ? Theme.accent : Theme.panelBorder
@@ -308,7 +326,8 @@ Item {
             Rectangle {
                 id: sizeTag
                 visible: editLayer.roomForLabels
-                anchors { right: resizeHandle.left; bottom: parent.bottom; margins: editLayer.inset }
+                anchors { right: parent.right; bottom: parent.bottom; margins: editLayer.inset
+                          rightMargin: editLayer.inset + (resizeHandle.visible ? resizeHandle.width + editLayer.inset : 0) }
                 height: editLayer.labelH
                 width: sizeText.implicitWidth + height * 0.7
                 radius: height / 2
@@ -328,7 +347,7 @@ Item {
             // 設定(左上)。設定画面の無いウィジェットには出さない
             Rectangle {
                 id: settingsBtn
-                visible: host.def && host.def.settings && !host.lifting && !host.area.dragging && !host.area.resizing
+                visible: host.def && host.def.settings && host.handles && !host.area.resizing
                 anchors { left: parent.left; top: parent.top; margins: editLayer.inset }
                 width: editLayer.btn
                 height: width
@@ -353,7 +372,7 @@ Item {
             // 削除(右上)。2 回押しで消す(1 回目は赤い「削除」に広がる)
             Rectangle {
                 id: deleteBtn
-                visible: !host.lifting && !host.area.dragging && !host.area.resizing
+                visible: host.handles && !host.area.resizing
                 anchors { right: parent.right; top: parent.top; margins: editLayer.inset }
                 height: editLayer.btn
                 width: editLayer.confirmDelete ? Math.min(parent.width - 2 * editLayer.inset, deleteRow.implicitWidth + height * 0.8) : height
@@ -407,11 +426,11 @@ Item {
                 id: resizeHandle
                 // サイズを変えられない(最小 = 最大)ウィジェットには出さない
                 visible: host.def && (host.def.maxSize.w > host.def.minSize.w || host.def.maxSize.h > host.def.minSize.h)
-                         && !host.lifting && !host.area.dragging
+                         && host.handles
                          && (!host.area.resizing || host.area.resizeId === host.wid)
                 anchors { right: parent.right; bottom: parent.bottom; margins: editLayer.inset }
                 // 低いウィジェットでも、右上の削除ボタンと重ならない大きさ
-                width: Math.max(26, 30 * editLayer.u)
+                width: Math.max(30, Math.min(44 * editLayer.u, parent.height - editLayer.btn - 3 * editLayer.inset))
                 height: width
                 radius: width * 0.3
                 readonly property bool grabbed: host.area.resizeId === host.wid

@@ -88,8 +88,9 @@ SettingsPage {
             }
         }
         SettingsRow {
-            label: "ガイド線"
-            description: "距離の目安の線(手前から 赤・黄・緑)を重ねます。目安なので、実際の距離とは合わせていません"
+            label: "アシスト線"
+            description: "距離の目安の線(赤 0.5 m まで・黄 1 m まで・緑はその先)を重ねます"
+                         + (reverseCamera.guide.adjusted ? "" : "。まだ合わせていないので、距離は正しくありません")
             SettingsSwitch {
                 checked: reverseCamera.guides
                 onToggled: (value) => reverseCamera.guides = value
@@ -97,10 +98,21 @@ SettingsPage {
         }
         SettingsRow {
             visible: reverseCamera.guides
-            label: "ガイド線の形"
-            description: "奥行き感(0 で平行、大きいほど奥ですぼまる)・幅・長さを調整します。バック中も画面右下のボタンで変えられます"
-            stacked: true
-            GuideShapeControls {}
+            label: "線を合わせる"
+            description: "車の後ろの地面に、幅と距離の分かる目印を置き、映像の上で 4 つの角を指で合わせます。バック中も画面右下のボタンで変えられます"
+            ActionButton {
+                text: "線を合わせる"
+                onClicked: reverseCamera.openAdjust()
+            }
+        }
+        SettingsRow {
+            visible: reverseCamera.guides
+            label: "ハンドルに合わせて曲げる"
+            description: "舵角が分かるとき、下がる道すじに線を曲げます。オフなら、いつもまっすぐです"
+            SettingsSwitch {
+                checked: reverseCamera.guideSteer
+                onToggled: (value) => reverseCamera.guideSteer = value
+            }
         }
         SettingsRow {
             label: "表示のしかた"
@@ -118,6 +130,67 @@ SettingsPage {
                 checked: reverseCamera.keepWarm
                 onToggled: (value) => reverseCamera.keepWarm = value
             }
+        }
+    }
+
+    SettingsSection {
+        title: "舵角(ハンドルの角度)"
+        icon: "mdi:steering"
+
+        SettingsRow {
+            label: "使う値"
+            description: "「自動」は、車から取れた舵角 → ジャイロからの推定 → ダミー の順に、あるものを使います。"
+                         + "車・ジャイロ(外付けセンサー)との通信はまだ無いので、今はダミーだけです"
+            SettingsChoice {
+                model: ["自動", "車の舵角", "ジャイロから推定"]
+                currentIndex: motion.steerSource
+                onPicked: (i) => motion.steerSource = i
+            }
+        }
+        SettingsInfoRow {
+            label: "今の舵角"
+            value: ({ none: "データなし", sensor: "車の舵角 ", gyro: "ジャイロから推定 ", mock: "ダミー " })[motion.steerOrigin]
+                   + (motion.steerAvailable ? (motion.steeringWheelDeg >= 0 ? "右 " : "左 ") + Math.abs(motion.steeringWheelDeg).toFixed(0) + "°" : "")
+        }
+        SettingsRow {
+            label: "中央の位置"
+            description: "ハンドルをまっすぐにして押すと、今の値を中央として覚えます(今のずれ " + motion.steerCenter.toFixed(1) + "°)"
+            enabled: motion.steerOrigin === "sensor"
+            opacity: enabled ? 1 : 0.5
+            ActionButton {
+                text: "今の位置を中央にする"
+                onClicked: motion.centerSteering()
+            }
+        }
+        SettingsRow {
+            label: "ギア比"
+            description: "ハンドルの角度 ÷ 前輪の角度。ロックからロックまでの角度を、前輪の切れ角の合計で割った値です(軽自動車はおよそ 16〜20)"
+            WSStepper {
+                value: motion.steerRatio; from: 8; to: 30; step: 0.5; decimals: 1
+                onMoved: (v) => motion.steerRatio = v
+            }
+        }
+        SettingsRow {
+            label: "ホイールベース"
+            WSStepper {
+                value: motion.wheelbase; from: 1.5; to: 4; step: 0.01; decimals: 2; suffix: " m"
+                onMoved: (v) => motion.wheelbase = v
+            }
+        }
+        SettingsRow {
+            label: "舵角の左右を入れ替える"
+            description: "ハンドルを右に切って、線が左へ曲がるときにオンにします"
+            SettingsSwitch { checked: motion.steerInvert; onToggled: (value) => motion.steerInvert = value }
+        }
+        SettingsRow {
+            label: "ジャイロの左右を入れ替える"
+            description: "推定で、線が逆へ曲がるときにオンにします(センサーの取り付け向きで変わります)"
+            SettingsSwitch { checked: motion.yawInvert; onToggled: (value) => motion.yawInvert = value }
+        }
+        SettingsRow {
+            label: "ダミーの舵角・位置"
+            description: "ダミーの車のデータを使っている間、舵角・ジャイロ・位置(軌跡)もダミーを作ります。本物の値が来たら、そちらを使います"
+            SettingsSwitch { checked: motion.mockMotion; onToggled: (value) => motion.mockMotion = value }
         }
     }
 

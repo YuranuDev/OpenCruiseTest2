@@ -11,6 +11,8 @@ Item {
     id: root
 
     property var area: null          // WidgetArea
+    property Item pages: null        // WidgetPages(空きが無いとき、ほかのページへ置く。Android Auto 画面では無し)
+    property var cell: null          // 押した空きマス { col, row }。null なら最初の空き
     property bool open: false
     property string genre: WidgetRegistry.genres[0].id
     property bool confirmReset: false
@@ -65,12 +67,38 @@ Item {
 
     readonly property real unit: Theme.uiScale
 
-    function show() { confirmReset = false; noSpaceShown = false; open = true; rebuildBlocks() }
+    function show(at) { cell = at || null; confirmReset = false; noSpaceShown = false; open = true; rebuildBlocks() }
     // 置ける場所が無くて追加できなかったとき、パネルの下に知らせる(画面上部の通知は、ほかの通知
     // (車両異常の警告など)に紛れて気づきにくく、「押しても何も起きない」ように見えていたため)
     property bool noSpaceShown: false
-    function showNoSpace() { noSpaceShown = true; noSpaceTimer.restart() }
-    Timer { id: noSpaceTimer; interval: 5000; onTriggered: root.noSpaceShown = false }
+    // そのときに「新しいページに置く」「空きのあるページに置く」を選べるように、押したもの(pending)を覚えておく
+    property var pending: null
+    property int roomPage: -1        // 空きのあるほかのページ(-1 = 無し)
+    readonly property bool canAddPage: pages !== null && pages.count < pages.maxPages
+    function showNoSpace(entry) {
+        pending = entry
+        roomPage = pages ? pages.pageWithRoom(entry.type) : -1
+        noSpaceShown = true
+        noSpaceTimer.restart()
+    }
+    Timer { id: noSpaceTimer; interval: 15000; onTriggered: root.noSpaceShown = false }
+    // 今のページへ追加する
+    function add(entry) {
+        if (!area) { console.warn("[widgets] picker has no target page"); return }
+        if (area.addWidget(entry.type, entry.config, cell)) close()
+        else showNoSpace(entry)
+    }
+    // ほかのページ(newPage なら新しく作る)へ移って追加する
+    function addElsewhere(newPage) {
+        const entry = pending
+        if (!entry || !pages) return
+        if (newPage) { if (!pages.addPage()) return }
+        else pages.setCurrent(roomPage)
+        cell = null
+        noSpaceShown = false
+        const a = pages.areaAt(pages.current)
+        if (a && a.addWidget(entry.type, entry.config, null)) close()
+    }
 
     function close() { open = false }
 
@@ -135,18 +163,24 @@ Item {
                         Behavior on border.color { ColorAnimation { duration: 150 } }
 
                         Row {
+                            id: tabRow
                             anchors.centerIn: parent
-                            spacing: 8 * root.unit
+                            spacing: 6 * root.unit
                             MaterialIcon {
+                                id: tabIcon
                                 anchors.verticalCenter: parent.verticalCenter
                                 name: modelData.icon
-                                size: 30 * root.unit
+                                size: 28 * root.unit
                                 color: Theme.accent
                             }
                             Text {
                                 anchors.verticalCenter: parent.verticalCenter
                                 font.family: Theme.fontFamily
                                 font.bold: true
+                                // 長い名前(「Android Auto連携」など)は、ボタンの幅に収まる大きさまで小さくする
+                                width: Math.min(implicitWidth, tabs.cellW - tabIcon.width - tabRow.spacing - 16 * root.unit)
+                                fontSizeMode: Text.HorizontalFit
+                                minimumPixelSize: 10
                                 font.pixelSize: 19 * root.unit
                                 color: Theme.textPrimary
                                 text: modelData.name
@@ -373,11 +407,7 @@ Item {
                                     MouseArea {
                                         id: cardMouse
                                         anchors.fill: parent
-                                        onClicked: {
-                                            if (!root.area) return
-                                            if (root.area.addWidget(modelData.type, modelData.config)) root.close()
-                                            else root.showNoSpace()   // 置ける場所が無い(このパネルの中に知らせる)
-                                        }
+                                        onClicked: root.add(modelData)
                                     }
                                 }
                             }
@@ -411,6 +441,7 @@ Item {
             opacity: root.noSpaceShown ? 1 : 0
             visible: opacity > 0
             Behavior on opacity { NumberAnimation { duration: 160 } }
+            MouseArea { anchors.fill: parent; onClicked: root.noSpaceShown = false }
             Row {
                 id: noSpaceRow
                 anchors { left: parent.left; right: parent.right; verticalCenter: parent.verticalCenter; leftMargin: 16 * root.unit; rightMargin: 16 * root.unit }
@@ -418,15 +449,30 @@ Item {
                 MaterialIcon { anchors.verticalCenter: parent.verticalCenter; name: "warning"; size: 34 * root.unit; color: Theme.warn }
                 Text {
                     anchors.verticalCenter: parent.verticalCenter
-                    width: noSpaceRow.width - 46 * root.unit
+                    width: noSpaceRow.width - 46 * root.unit - (roomButton.visible ? roomButton.width + noSpaceRow.spacing : 0)
+                           - (newPageButton.visible ? newPageButton.width + noSpaceRow.spacing : 0)
                     wrapMode: Text.WordWrap
                     font.family: Theme.fontFamily
                     font.pixelSize: 19 * root.unit
                     color: Theme.textPrimary
-                    text: "このページには置ける場所がありません。ウィジェットを消すか小さくするか、別のページ(上の「＋」で増やせます)に切り替えてから追加してください"
+                    text: "このページには" + (root.pending ? "「" + root.pending.name + "」を" : "") + "置ける場所がありません。"
+                          + (root.canAddPage || root.roomPage >= 0 ? "ほかのページに置きますか?" : "ウィジェットを消すか、小さくしてから追加してください")
+                }
+                ActionButton {
+                    id: roomButton
+                    anchors.verticalCenter: parent.verticalCenter
+                    visible: root.roomPage >= 0
+                    text: root.roomPage >= 0 && root.pages ? "「" + (root.pages.names[root.roomPage] || "") + "」に置く" : ""
+                    onClicked: root.addElsewhere(false)
+                }
+                ActionButton {
+                    id: newPageButton
+                    anchors.verticalCenter: parent.verticalCenter
+                    visible: root.canAddPage
+                    text: "新しいページに置く"
+                    onClicked: root.addElsewhere(true)
                 }
             }
-            MouseArea { anchors.fill: parent; onClicked: root.noSpaceShown = false }
         }
 
         // ---- 下段 ----

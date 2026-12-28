@@ -8,6 +8,8 @@ Item {
     id: root
     property bool mirror: false
     property bool fill: false
+    // 映像が描かれている範囲(この項目の座標。映像がまだ無いときは全体)
+    readonly property rect contentRect: output.contentRect.width > 1 ? output.contentRect : Qt.rect(0, 0, width, height)
 
     VideoOutput {
         id: output

@@ -1,6 +1,9 @@
-// カメラ画面(メニューの「カメラ」)。OBS のように、カメラ・日時・車の値・文字を 1 枚の画面に置いて、そのまま録画する。
-//  左: 録画される画面(シーン)のプレビュー。物を押すと選び、ドラッグで動かし、右下の角で大きさを変える
-//  右: 「配置」= 物の追加・一覧・選んだ物の設定 /「録画ファイル」= 本体の録画の一覧・USB メモリへの書き出し・取り外し
+// カメラ画面(メニューの「カメラ」)。OBS のように、カメラ・日時・車の値・文字・ゲージなどを 1 枚の画面に置いて、そのまま録画する。
+//  左: 録画される画面(シーン)のプレビュー。物を押すと選び、ドラッグで動かし、右下の角で大きさを変える。
+//      下の段で、シーンの切り替え(録画中もできる)・ラップ・録音のオン/オフ・写真
+//  右: 「配置」= シーン・物の追加・一覧・選んだ物の設定 /「録画ファイル」= 本体の録画・写真の一覧(押すと再生・表示)・
+//      USB メモリへの書き出し・取り外し
+// ゲージ・グラフ・G・タイマー・軌跡(kind が gauge / graph / gmeter / timer / track)は、C++ の StudioOverlayItem が録画と同じ絵を出す。
 //  上: 戻る・録画ボタン(押すたびに 開始 / 停止)・録画の形式
 // シーンは cameraStudio.sceneJson(C++ が保存し、録画の合成に使う)。動画の形式・保存先は 設定 > カメラ・録画。
 // 画面を閉じても録画は続く(止めるときはこの画面か、メニューの「録画中」から戻って止める)。
@@ -28,6 +31,25 @@ Rectangle {
             { id: "i3", kind: "vehicle", x: 0.62, y: 0.88, w: 0.36, h: 0.08, text: "speed", color: "#ffffff", background: true, align: 2 }
         ]
     }
+    // ひな形のシーン。今のシーンのカメラ(いちばん後ろのもの)を引き継ぐ
+    function gauge(id, metric, shape, x, y, w, h, more) {
+        return Object.assign({ id: id, kind: "gauge", shape: shape, x: x, y: y, w: w, h: h, color: "#ffffff", accent: "#ff8a00", background: true },
+                             CameraStudioFeeder.itemDefaults(metric), more || {})
+    }
+    function templateScene(kind) {
+        const cam = scene.find(i => i.kind === "camera")
+        const base = Object.assign({}, cam || { kind: "camera", deviceId: "", fill: true, mirror: false }, { id: "i1", x: 0, y: 0, w: 1, h: 1 })
+        const time = { id: "i2", kind: "datetime", x: 0.02, y: 0.03, w: 0.3, h: 0.055, text: "yyyy/MM/dd HH:mm:ss", color: "#ffffff", background: true, align: 0 }
+        const track = { id: "i3", kind: "track", x: 0.84, y: 0.03, w: 0.14, h: 0.25, span: 0, color: "#ffffff", accent: "#ff8a00", background: true }
+        if (kind === "drive")
+            return [base, time, track,
+                    gauge("i4", "speed", "dial", 0.79, 0.62, 0.2, 0.36), gauge("i5", "rpm", "dial", 0.64, 0.72, 0.145, 0.26),
+                    gauge("i6", "coolant", "hbar", 0.02, 0.88, 0.2, 0.1)]
+        return [base, track,
+                { id: "i2", kind: "timer", shape: "lap", x: 0.02, y: 0.03, w: 0.26, h: 0.2, color: "#ffffff", accent: "#ff8a00", background: true },
+                gauge("i4", "rpm", "hbar", 0.27, 0.87, 0.46, 0.11), gauge("i5", "speed", "number", 0.84, 0.76, 0.14, 0.22),
+                { id: "i6", kind: "gmeter", x: 0.02, y: 0.66, w: 0.18, h: 0.32, max: 0.5, color: "#ffffff", accent: "#ff8a00", background: true }]
+    }
     function load() {
         let list = []
         try { list = JSON.parse(cameraStudio.sceneJson || "[]") } catch (e) { list = [] }
@@ -43,6 +65,12 @@ Rectangle {
         if (kind === "camera") item = { id: id, kind: kind, x: 0.55 - o, y: 0.05 + o, w: 0.4, h: 0.4, deviceId: "", fill: true, mirror: false }
         else if (kind === "datetime") item = { id: id, kind: kind, x: 0.03 + o, y: 0.05 + o, w: 0.42, h: 0.08, text: "yyyy/MM/dd HH:mm:ss", color: "#ffffff", background: true, align: 0 }
         else if (kind === "vehicle") item = { id: id, kind: kind, x: 0.03 + o, y: 0.2 + o, w: 0.34, h: 0.08, text: "speed", showLabel: true, color: "#ffffff", background: true, align: 0 }
+        else if (kind === "gauge") item = gauge(id, "speed", "dial", 0.05 + o, 0.55 - o, 0.22, 0.22 * stage.aspect)
+        else if (kind === "graph") item = Object.assign({ id: id, kind: kind, x: 0.03 + o, y: 0.6 - o, w: 0.4, h: 0.28, span: 30, color: "#ffffff", accent: "#ff8a00", background: true },
+                                                        CameraStudioFeeder.itemDefaults("speed"))
+        else if (kind === "gmeter") item = { id: id, kind: kind, x: 0.72 - o, y: 0.55 - o, w: 0.2, h: 0.36, max: 0.5, color: "#ffffff", accent: "#ff8a00", background: true }
+        else if (kind === "timer") item = { id: id, kind: kind, shape: "elapsed", x: 0.35 + o, y: 0.04 + o, w: 0.18, h: 0.1, color: "#ffffff", accent: "#ff8a00", background: true }
+        else if (kind === "track") item = { id: id, kind: kind, x: 0.76 - o, y: 0.05 + o, w: 0.2, h: 0.34, span: 0, color: "#ffffff", accent: "#ff8a00", background: true }
         else item = { id: id, kind: "text", x: 0.03 + o, y: 0.35 + o, w: 0.4, h: 0.08, text: "テキスト", color: "#ffffff", background: true, align: 0 }
         scene = scene.concat([item])
         selectedId = id
@@ -75,11 +103,19 @@ Rectangle {
         }
         if (item.kind === "datetime") return "日時"
         if (item.kind === "vehicle") { const m = CameraStudioFeeder.metricInfo(item.text || "speed"); return "車の値: " + (m ? m.title : item.text) }
+        if (item.kind === "gauge") return "ゲージ: " + (item.title || "")
+        if (item.kind === "graph") return "グラフ: " + (item.title || "")
+        if (item.kind === "gmeter") return "G メーター"
+        if (item.kind === "timer") return item.shape === "lap" ? "タイマー(ラップ)" : "タイマー(録画の経過)"
+        if (item.kind === "track") return "走った軌跡"
         return "文字: " + (item.text || "")
     }
     function itemIcon(kind) {
-        return kind === "camera" ? "videocam" : kind === "datetime" ? "schedule" : kind === "vehicle" ? "speed" : "title"
+        return ({ camera: "videocam", datetime: "schedule", vehicle: "looks_one", gauge: "speed", graph: "show_chart", gmeter: "my_location",
+                  timer: "timer", track: "route" })[kind] || "title"
     }
+    function isPainted(kind) { return kind === "gauge" || kind === "graph" || kind === "gmeter" || kind === "timer" || kind === "track" }
+    readonly property bool hasLap: scene.some(i => i.kind === "timer" && i.shape === "lap")
     function timeText(sec) {
         const s = Math.floor(sec)
         const h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60, ss = s % 60
@@ -103,10 +139,24 @@ Rectangle {
         if (cameraStudio.sceneJson === "") { scene = defaultScene(); save() } else load()
         cameraStudio.previewActive = true
     }
-    Component.onDestruction: cameraStudio.previewActive = false
+    Component.onDestruction: { cameraStudio.player.close(); cameraStudio.previewActive = false }
     Connections {
         target: cameraStudio
-        function onSceneJsonChanged() { if (JSON.stringify(root.scene) !== cameraStudio.sceneJson) root.load() }
+        function onSceneJsonChanged() {
+            if (JSON.stringify(root.scene) === cameraStudio.sceneJson) return
+            root.load()
+            if (root.selected === null) root.selectedId = ""
+        }
+        function onPhotoSaved(file) {
+            if (file === "") { notifications.show("写真", "写真を保存できませんでした", 2, "photo_camera"); return }
+            flash.restart()
+            notifications.show("写真", file.split("/").pop() + " を保存しました", 1, "photo_camera")
+        }
+        function onAudioChanged() {
+            if (cameraStudio.audioState === root.lastAudio) return
+            root.lastAudio = cameraStudio.audioState
+            if (root.lastAudio === "nomic") notifications.show("録音", "マイクを使えないため、音なしで録画します", 2, "mic_off")
+        }
         function onRecordingChanged() {
             const msg = root.errorText(cameraStudio.recordError)
             if (msg !== "" && root.lastError !== cameraStudio.recordError) notifications.show("録画", msg, 2, "videocam")
@@ -116,7 +166,7 @@ Rectangle {
             const s = cameraStudio.exportState
             if (s === root.lastExport) return
             root.lastExport = s
-            if (s === "done") notifications.show("書き出し", cameraStudio.exportDetail + " 本を USB メモリへ書き出しました", 1, "usb")
+            if (s === "done") notifications.show("書き出し", cameraStudio.exportDetail + " 個を USB メモリへ書き出しました", 1, "usb")
             else if (s === "error") notifications.show("書き出し", cameraStudio.exportDetail === "full" ? "USB メモリの空きが足りません"
                                                                   : cameraStudio.exportDetail === "nothing" ? "書き出すファイルがありません"
                                                                   : "書き出しに失敗しました", 2, "usb")
@@ -124,6 +174,7 @@ Rectangle {
     }
     property string lastError: ""
     property string lastExport: ""
+    property string lastAudio: "off"
     Timer { interval: 500; running: true; repeat: true; onTriggered: root.now = new Date() }
 
     // ---------------------------------------------------------------- ヘッダー
@@ -235,7 +286,7 @@ Rectangle {
         readonly property real aspect: cameraStudio.videoWidth / Math.max(1, cameraStudio.videoHeight)
         Rectangle {
             id: canvas
-            readonly property real fitW: Math.min(stage.width, (stage.height - hint.height - 8 * root.unit) * stage.aspect)
+            readonly property real fitW: Math.min(stage.width, (stage.height - tools.height - hint.height - 16 * root.unit) * stage.aspect)
             width: fitW
             height: fitW / stage.aspect
             anchors.horizontalCenter: parent.horizontalCenter
@@ -318,9 +369,16 @@ Rectangle {
                         }
                     }
 
+                    // ---- ゲージ・グラフ・G・タイマー・軌跡(録画と同じ部品が描く) ----
+                    Loader {
+                        anchors.fill: parent
+                        active: root.isPainted(cell.item.kind)
+                        sourceComponent: StudioOverlayItem { studio: cameraStudio; item: cell.item }
+                    }
+
                     // ---- 文字(日時・車の値・文字)。録画の合成(C++)と同じく、枠の高さの 7 割で、横に入らなければ縮める ----
                     Rectangle {
-                        visible: cell.item.kind !== "camera" && cell.item.background !== false && label.text !== ""
+                        visible: label.visible && cell.item.background !== false && label.text !== ""
                         readonly property real pad: label.font.pixelSize * 0.3
                         x: Math.max(0, label.x + (cell.item.align === 1 ? (label.width - label.contentWidth) / 2
                                                   : cell.item.align === 2 ? label.width - label.contentWidth : 0) - pad)
@@ -332,7 +390,7 @@ Rectangle {
                     }
                     Text {
                         id: label
-                        visible: cell.item.kind !== "camera"
+                        visible: cell.item.kind !== "camera" && !root.isPainted(cell.item.kind)
                         anchors { fill: parent; leftMargin: font.pixelSize * 0.3; rightMargin: font.pixelSize * 0.3 }
                         horizontalAlignment: cell.item.align === 1 ? Text.AlignHCenter : cell.item.align === 2 ? Text.AlignRight : Text.AlignLeft
                         verticalAlignment: Text.AlignVCenter
@@ -397,14 +455,101 @@ Rectangle {
                 }
             }
         }
+        // 写真を撮ったときの一瞬の白い光
+        Rectangle {
+            id: flashBox
+            anchors.fill: canvas
+            color: "#ffffff"
+            opacity: 0
+            visible: opacity > 0
+            NumberAnimation { id: flash; target: flashBox; property: "opacity"; from: 0.8; to: 0; duration: 320 }
+        }
+
+        // ---- 下の段: シーンの切り替え・ラップ・録音・写真 ----
+        Item {
+            id: tools
+            anchors { top: canvas.bottom; topMargin: 8 * root.unit; left: parent.left; right: parent.right }
+            height: 60 * root.unit
+
+            component ToolButton: Rectangle {
+                id: tb
+                property string icon: ""
+                property string text: ""
+                property bool on: false
+                property color tone: Theme.accent
+                signal clicked()
+                readonly property real unit: Theme.uiScale
+                height: 60 * unit
+                width: Math.max(height, tbRow.implicitWidth + 26 * unit)
+                radius: Theme.radius + 2
+                color: Theme.mix(Theme.panel, tone, tbMouse.pressed ? 0.4 : on ? 0.2 : 0)
+                border.width: on ? 2 : 1
+                border.color: on ? tone : Theme.panelBorder
+                Row {
+                    id: tbRow
+                    anchors.centerIn: parent
+                    spacing: 6 * tb.unit
+                    MaterialIcon { visible: tb.icon !== ""; anchors.verticalCenter: parent.verticalCenter; name: tb.icon; size: 30 * tb.unit; color: tb.tone }
+                    Text { visible: tb.text !== ""; anchors.verticalCenter: parent.verticalCenter; font.family: Theme.fontFamily; font.pixelSize: 20 * tb.unit
+                           font.bold: true; color: Theme.textPrimary; text: tb.text }
+                }
+                MouseArea { id: tbMouse; anchors.fill: parent; onClicked: tb.clicked() }
+            }
+
+            ListView {
+                id: sceneTabs
+                anchors { left: parent.left; right: toolButtons.left; rightMargin: 10 * root.unit; top: parent.top; bottom: parent.bottom }
+                orientation: ListView.Horizontal
+                spacing: 8 * root.unit
+                clip: true
+                boundsBehavior: Flickable.StopAtBounds
+                model: cameraStudio.sceneList
+                currentIndex: cameraStudio.currentScene
+                highlightFollowsCurrentItem: false
+                onCurrentIndexChanged: positionViewAtIndex(currentIndex, ListView.Contain)
+                delegate: ToolButton {
+                    required property var modelData
+                    required property int index
+                    on: index === cameraStudio.currentScene
+                    icon: on ? "movie" : ""
+                    text: modelData.name
+                    onClicked: cameraStudio.currentScene = index
+                }
+            }
+            Row {
+                id: toolButtons
+                anchors { right: parent.right; top: parent.top }
+                spacing: 8 * root.unit
+                ToolButton {
+                    visible: root.hasLap
+                    icon: "flag"
+                    text: cameraStudio.lapNumber > 0 ? "ラップ " + cameraStudio.lapNumber : "計測開始"
+                    onClicked: cameraStudio.lap()
+                }
+                ToolButton {
+                    visible: cameraStudio.audioAvailable
+                    on: cameraStudio.recordAudio
+                    tone: cameraStudio.recording && cameraStudio.audioState === "on" ? "#e53935" : Theme.accent
+                    icon: cameraStudio.recordAudio ? "mic" : "mic_off"
+                    onClicked: {
+                        cameraStudio.recordAudio = !cameraStudio.recordAudio
+                        if (cameraStudio.recording) notifications.show("録音", "次の録画から変わります", 0, "mic")
+                    }
+                }
+                ToolButton { icon: "photo_camera"; onClicked: cameraStudio.takePhoto() }
+            }
+        }
         Text {
             id: hint
-            anchors { top: canvas.bottom; topMargin: 8 * root.unit; left: canvas.left; right: canvas.right }
+            anchors { top: tools.bottom; topMargin: 6 * root.unit; left: parent.left; right: parent.right }
+            elide: Text.ElideRight
+            maximumLineCount: 1
             font.family: Theme.fontFamily
             font.pixelSize: 17 * root.unit
             color: Theme.textSecondary
             wrapMode: Text.Wrap
-            text: cameraStudio.recording ? "● 録画中: " + cameraStudio.recordFile.split("/").pop() + "(画面を閉じても録画は続きます)"
+            text: cameraStudio.recording ? "● 録画中" + (cameraStudio.audioState === "on" ? "(録音あり)" : "(音なし)") + ": " + cameraStudio.recordFile.split("/").pop()
+                                           + "(画面を閉じても続きます)"
                                          : "物を押して選び、ドラッグで動かします。右下の角で大きさを変えます"
         }
     }
@@ -432,6 +577,43 @@ Rectangle {
             anchors { top: tabs.bottom; topMargin: 8 * root.unit; left: parent.left; right: parent.right; bottom: parent.bottom }
 
             SettingsSection {
+                title: "シーン"
+                icon: "movie"
+                SettingsRow {
+                    label: "名前"
+                    stacked: true
+                    WSTextField {
+                        width: side.width - 60 * root.unit
+                        maxLength: 20
+                        placeholder: "シーンの名前"
+                        text: { const s = cameraStudio.sceneList[cameraStudio.currentScene]; return s ? s.name : "" }
+                        onEdited: (t) => cameraStudio.renameScene(cameraStudio.currentScene, t)
+                    }
+                }
+                SettingsNote { text: "シーンは、置いた物の組です。プレビューの下のボタンで切り替えます(録画中も切り替えられます)。新しいシーンを作る:" }
+                Flow {
+                    width: parent.width
+                    spacing: 10 * root.unit
+                    ActionButton { text: "＋ 今のコピー"; onClicked: root.addScene("", JSON.stringify(root.scene)) }
+                    ActionButton { text: "＋ 走行"; onClicked: root.addScene("走行", JSON.stringify(root.templateScene("drive"))) }
+                    ActionButton { text: "＋ ラップ・G"; onClicked: root.addScene("ラップ", JSON.stringify(root.templateScene("lap"))) }
+                    ActionButton { text: "＋ 空"; onClicked: root.addScene("", "[]") }
+                    ActionButton {
+                        id: removeSceneButton
+                        property bool sure: false
+                        visible: cameraStudio.sceneList.length > 1
+                        text: sure ? "もう一度押すと消します" : "このシーンを消す"
+                        selected: sure
+                        onClicked: {
+                            if (!sure) { sure = true; return }
+                            sure = false
+                            cameraStudio.removeScene(cameraStudio.currentScene)
+                        }
+                        Timer { running: removeSceneButton.sure; interval: 3000; onTriggered: removeSceneButton.sure = false }
+                    }
+                }
+            }
+            SettingsSection {
                 title: "追加"
                 icon: "add"
                 Flow {
@@ -441,6 +623,11 @@ Rectangle {
                     ActionButton { text: "＋ 日時"; onClicked: root.add("datetime") }
                     ActionButton { text: "＋ 車の値"; onClicked: root.add("vehicle") }
                     ActionButton { text: "＋ 文字"; onClicked: root.add("text") }
+                    ActionButton { text: "＋ ゲージ"; onClicked: root.add("gauge") }
+                    ActionButton { text: "＋ グラフ"; onClicked: root.add("graph") }
+                    ActionButton { text: "＋ G メーター"; onClicked: root.add("gmeter") }
+                    ActionButton { text: "＋ タイマー"; onClicked: root.add("timer") }
+                    ActionButton { text: "＋ 軌跡"; onClicked: root.add("track") }
                 }
             }
             SettingsSection {
@@ -548,7 +735,7 @@ Rectangle {
                 }
                 ActionButton {
                     visible: cameraStudio.exportState !== "copying" && cameraStudio.usbTargets.length > 0 && cameraStudio.recordings.length > 0
-                    text: "すべて書き出す(" + cameraStudio.recordings.length + " 本)"
+                    text: "すべて書き出す(" + cameraStudio.recordings.length + " 個)"
                     onClicked: cameraStudio.exportRecordings([], cameraStudio.usbTargets[0].path)
                 }
                 SettingsNote {
@@ -557,11 +744,11 @@ Rectangle {
                 }
             }
             SettingsSection {
-                title: "本体の録画"
+                title: "本体の録画・写真"
                 icon: "video_library"
                 SettingsNote {
-                    text: cameraStudio.recordings.length === 0 ? "本体に録画はありません"
-                          : cameraStudio.recordings.length + " 本(本体の空き " + root.sizeText(cameraStudio.internalFree) + ")"
+                    text: cameraStudio.recordings.length === 0 ? "本体に録画・写真はありません"
+                          : cameraStudio.recordings.length + " 個(本体の空き " + root.sizeText(cameraStudio.internalFree) + ")。押すと再生します"
                 }
                 Repeater {
                     model: cameraStudio.recordings
@@ -570,18 +757,49 @@ Rectangle {
                         required property var modelData
                         property bool confirmDelete: false
                         width: parent ? parent.width : 300
-                        height: 78 * root.unit
+                        height: 146 * root.unit
                         Timer { running: recRow.confirmDelete; interval: 4000; onTriggered: recRow.confirmDelete = false }
+                        // 小さな画像と名前。押すと再生 / 表示
+                        Rectangle {
+                            id: thumb
+                            anchors { left: parent.left; verticalCenter: parent.verticalCenter }
+                            width: 192 * root.unit; height: 108 * root.unit
+                            radius: 6 * root.unit
+                            color: "#14161a"
+                            border.width: openMouse.pressed ? 3 : 1
+                            border.color: openMouse.pressed ? Theme.accent : Theme.panelBorder
+                            Image {
+                                anchors { fill: parent; margins: 2 }
+                                source: recRow.modelData.thumb
+                                fillMode: Image.PreserveAspectFit
+                                asynchronous: true
+                            }
+                            MaterialIcon {
+                                anchors.centerIn: parent
+                                name: recRow.modelData.recording ? "fiber_manual_record" : recRow.modelData.photo ? "photo" : "play_circle_filled"
+                                size: 46 * root.unit
+                                color: recRow.modelData.recording ? "#e53935" : "#ffffff"
+                                opacity: recRow.modelData.photo && recRow.modelData.thumb !== "" ? 0 : 0.85
+                            }
+                        }
+                        MouseArea {
+                            id: openMouse
+                            anchors.fill: parent
+                            enabled: !recRow.modelData.recording
+                            onClicked: root.openFile(recRow.modelData.path)
+                        }
                         Column {
-                            anchors { left: parent.left; right: buttons.left; rightMargin: 8; verticalCenter: parent.verticalCenter }
+                            anchors { left: thumb.right; leftMargin: 12 * root.unit; right: parent.right; top: thumb.top }
                             Text { width: parent.width; elide: Text.ElideMiddle; font.family: Theme.fontFamily; font.pixelSize: 19 * root.unit
-                                   color: Theme.textPrimary; text: recRow.modelData.file }
+                                   color: Theme.textPrimary; text: recRow.modelData.file.replace("OpenCruise_", "") }
                             Text { font.family: Theme.fontFamily; font.pixelSize: 16 * root.unit; color: recRow.modelData.recording ? "#e53935" : Theme.textSecondary
-                                   text: recRow.modelData.recording ? "● 録画中" : recRow.modelData.date + "  " + root.sizeText(recRow.modelData.size) }
+                                   text: recRow.modelData.recording ? "● 録画中" : recRow.modelData.date + "  " + root.sizeText(recRow.modelData.size)
+                                         + (recRow.modelData.track ? "  軌跡" : "")
+                                   width: parent.width; elide: Text.ElideRight }
                         }
                         Row {
                             id: buttons
-                            anchors { right: parent.right; verticalCenter: parent.verticalCenter }
+                            anchors { left: thumb.right; leftMargin: 12 * root.unit; bottom: thumb.bottom }
                             spacing: 8 * root.unit
                             visible: !recRow.modelData.recording
                             ActionButton {
@@ -607,4 +825,16 @@ Rectangle {
             }
         }
     }
+
+    // ---------------------------------------------------------------- 再生・写真の表示(この画面いっぱいに重ねる)
+    function addScene(name, json) {
+        if (cameraStudio.sceneList.length >= 20) { notifications.show("シーン", "シーンは 20 個までです", 2, "movie"); return }
+        selectedId = ""
+        cameraStudio.addScene(name, json)
+    }
+    function openFile(path) {
+        if (cameraStudio.recording) { notifications.show("再生", "録画中は再生できません", 2, "play_circle_filled"); return }
+        viewer.open(path)
+    }
+    CameraStudioPlayer { id: viewer; anchors.fill: parent; z: 30 }
 }
