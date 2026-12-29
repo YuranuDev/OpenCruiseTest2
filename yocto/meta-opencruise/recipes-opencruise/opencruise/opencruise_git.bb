@@ -33,8 +33,9 @@ S = "${OC_UNPACK}/opencruise-src"
 # meta-qt6 6.11 / 6.12(wrynose 対応の版)には cmake_qt6 は無く、アプリも qt6-cmake を使う
 inherit qt6-cmake pkgconfig systemd useradd
 
+# openssl: アプリの更新ファイル(.ocapp)の署名の確認(src/system/UpdateSignature)
 # gstreamer1.0 / -plugins-base: カメラ画面の録画(appsrc で合成した映像を H.264 / MP4 にする。src/camera/StudioRecorder)
-DEPENDS = "qtbase qtdeclarative qtdeclarative-native qtmultimedia qtshadertools openh264 alsa-lib libdrm gstreamer1.0 gstreamer1.0-plugins-base"
+DEPENDS = "qtbase qtdeclarative qtdeclarative-native qtmultimedia qtshadertools openh264 alsa-lib libdrm gstreamer1.0 gstreamer1.0-plugins-base openssl"
 
 
 # Android Auto(aasdk)。外すと UI だけのビルドになり、接続は「利用不可」と出る。
@@ -59,6 +60,10 @@ RDEPENDS:${PN} += " \
     alsa-lib openh264 polkit \
     tar gzip networkmanager-nmcli \
 "
+
+OPENCRUISE_APP_PUBKEY ?= ""
+# 鍵のファイルの中身が変わったら、do_install をやり直す
+do_install[file-checksums] += "${@(d.getVar('OPENCRUISE_APP_PUBKEY') + ':True') if d.getVar('OPENCRUISE_APP_PUBKEY') else ''}"
 
 do_install() {
     # app/CMakeLists.txt には実行ファイルの install(TARGETS) が無いので手で入れる。
@@ -119,6 +124,12 @@ do_install() {
     # (更新ファイルと比べて新しいかを決める。scripts/make-app-update.sh も同じファイルを読む)
     install -m 0755 ${OC_UNPACK}/opencruise-launch ${D}${bindir}/opencruise-launch
     date -u +%Y%m%d%H%M%S > ${D}${datadir}/opencruise/build-id
+
+    # アプリの更新ファイルの署名を確かめる鍵(scripts/build-os.sh が作業フォルダの app-keys/ に作り、auto.conf で場所を渡す)。
+    # これが入ったアプリは、署名が無い・合わない .ocapp を受け付けない
+    if [ -n "${OPENCRUISE_APP_PUBKEY}" ]; then
+        install -m 0644 "${OPENCRUISE_APP_PUBKEY}" ${D}${datadir}/opencruise/app-update.pub.pem
+    fi
 
     # どのソースからビルドしたか(GitHub から git で取得したか、手元のフォルダ = externalsrc か)とコミットを残す。
     # scripts/make-app-update.sh が更新ファイルの manifest・メモに入れ、scripts/build-os.sh がビルド後に表示する。

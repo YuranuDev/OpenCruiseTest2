@@ -3,8 +3,9 @@
 # (設定 > システム > アップデート の「ネットで確認」)。
 #   scripts/update-server.sh [フォルダ(既定: ~/opencruise-yocto/updates)] [ポート(既定: 8765)]
 #   scripts/update-server.sh --index-only <フォルダ>   index.json を作り直すだけ(make-app-update.sh・build-os.sh --os-update が使う)
-# 車のアプリは http://opencruise-dev.local:8765/index.json を読む(アプリの定数。変えるときは app/src/system/UpdateManager.h)。
-#   → この PC のホスト名を opencruise-dev にして、mDNS(Linux は avahi-daemon、Windows 10 以降は標準)で名前が見えるようにする。
+# いつも動かしておく・外からも使うなら、更新サーバー(server/update-server。Windows)のほうを使う。
+# 車のアプリは、はじめは http://opencruise-dev.local:8765/index.json を読む(設定 > システム > アップデート > 更新サーバー で変えられる)。
+#   → アドレスを変えないなら、この PC のホスト名を opencruise-dev にして、mDNS(Linux は avahi-daemon、Windows 10 以降は標準)で名前が見えるようにする。
 #   → QEMU などの仮想マシンの中で動かすときは、ポートを外へ転送する(例: -netdev user,...,hostfwd=tcp::8765-:8765)。
 #     その場合、名前(opencruise-dev.local)は仮想マシンではなく、外側の PC(Windows など)のホスト名になる。
 # index.json: { "app": { "build", "version", "file", "size", "sha256"(.ocapp 全体), "notes" },

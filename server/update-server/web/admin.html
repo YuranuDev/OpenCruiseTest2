@@ -1,0 +1,187 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OpenCruise 更新サーバー</title>
+<style>
+:root { color-scheme: light dark; --bg:#eef1f5; --card:#fff; --line:#d5dbe3; --text:#17202b; --sub:#5b6775; --accent:#2f6fb7; --on:#fff; --ok:#1d7f45; --warn:#9a5b00; --bad:#b3261e; --soft:#e7eff8; }
+@media (prefers-color-scheme: dark) { :root { --bg:#12161b; --card:#1b2128; --line:#333c47; --text:#e8edf3; --sub:#9aa7b5; --accent:#7fb2ec; --on:#0f1419; --ok:#6fd39a; --warn:#f0b35a; --bad:#ff8a80; --soft:#24303d; } }
+* { box-sizing: border-box; }
+body { margin:0; background:var(--bg); color:var(--text); font:15px/1.6 "Segoe UI","Yu Gothic UI","Hiragino Sans","Noto Sans JP",sans-serif; }
+header { display:flex; align-items:center; gap:16px; padding:14px 24px; background:var(--card); border-bottom:1px solid var(--line); }
+h1 { font-size:18px; margin:0; flex:1; } h2 { font-size:17px; margin:0 0 4px; } h3 { font-size:15px; margin:18px 0 4px; }
+main { max-width:1040px; margin:0 auto; padding:20px 16px 60px; display:grid; gap:18px; }
+section { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:18px 20px; }
+p { margin:4px 0; } .sub { color:var(--sub); font-size:13.5px; }
+button { font:inherit; padding:6px 14px; border-radius:8px; border:1px solid var(--line); background:var(--card); color:var(--text); cursor:pointer; }
+button:hover { border-color:var(--accent); } button.main { background:var(--accent); border-color:var(--accent); color:var(--on); font-weight:600; }
+button.danger { color:var(--bad); } button:disabled { opacity:.45; cursor:default; }
+:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+input, textarea { font:inherit; padding:7px 10px; border-radius:8px; border:1px solid var(--line); background:var(--bg); color:var(--text); width:100%; }
+label { display:block; margin:8px 0 2px; } code { font-family:Consolas,monospace; background:var(--soft); padding:1px 6px; border-radius:5px; overflow-wrap:anywhere; }
+.row { display:flex; gap:10px; align-items:center; flex-wrap:wrap; }
+.item { border-top:1px solid var(--line); padding:12px 0; display:flex; gap:14px; align-items:flex-start; } .item > div:first-child { flex:1; min-width:0; }
+.item b { font-variant-numeric:tabular-nums; } .notes { white-space:pre-wrap; overflow-wrap:anywhere; }
+.tag { display:inline-block; font-size:12.5px; padding:0 9px; border-radius:99px; border:1px solid currentColor; margin-left:6px; }
+.ok { color:var(--ok); } .warn { color:var(--warn); } .bad { color:var(--bad); }
+#drop { border:2px dashed var(--line); border-radius:12px; padding:20px; text-align:center; } #drop.over { border-color:var(--accent); background:var(--soft); }
+progress { width:100%; height:12px; accent-color:var(--accent); }
+.key { font:600 22px Consolas,monospace; letter-spacing:1px; padding:10px; background:var(--soft); border-radius:8px; text-align:center; user-select:all; overflow-wrap:anywhere; }
+dialog { border:1px solid var(--line); border-radius:12px; background:var(--card); color:var(--text); max-width:520px; width:calc(100% - 32px); padding:20px; } dialog::backdrop { background:#0008; }
+#login { max-width:420px; margin:80px auto; } #toast { position:fixed; left:50%; bottom:24px; transform:translateX(-50%); background:var(--text); color:var(--bg); padding:10px 18px; border-radius:10px; max-width:90vw; }
+[hidden] { display:none !important; } table { width:100%; border-collapse:collapse; } td { padding:4px 8px 4px 0; vertical-align:top; } td:first-child { white-space:nowrap; color:var(--sub); font-variant-numeric:tabular-nums; }
+</style>
+</head>
+<body>
+<section id="login" hidden>
+  <h2 id="loginTitle"></h2><p class="sub" id="loginHelp"></p>
+  <form id="loginForm"><label for="pw">パスワード</label><input id="pw" type="password" autocomplete="current-password" required>
+  <p class="bad" id="loginError" role="alert"></p><button class="main">決定</button></form>
+</section>
+<div id="app" hidden>
+  <header><h1>OpenCruise 更新サーバー</h1><span class="sub" id="free"></span><button id="logout">ログアウト</button></header>
+  <main>
+    <section>
+      <h2>更新ファイルを入れる</h2>
+      <p class="sub">入れただけでは車に出ません。下の一覧で「公開する」を押すと配ります。</p>
+      <div id="drop"><p>ここに <code>.ocapp</code> / <code>opencruise-os-….raucb</code> を落とす</p><button id="pick">ファイルを選ぶ</button><input id="file" type="file" multiple accept=".ocapp,.raucb" hidden></div>
+      <div id="uploads"></div>
+      <p class="sub">フォルダに置いても入ります: <code id="inbox"></code></p><div id="problems"></div>
+    </section>
+    <section><h2>アプリ</h2><div id="listApp"></div></section>
+    <section><h2>OS</h2><div id="listOs"></div></section>
+    <section>
+      <h2>車</h2><p class="sub">外から更新する車を登録します。できた合言葉を、車の「設定 → システム → アップデート」に 1 回入れます。家の LAN では要りません。</p>
+      <form class="row" id="carForm"><input id="carName" placeholder="車の名前(例: Kei)" maxlength="40" required style="flex:1;min-width:180px"><button class="main">登録する</button></form>
+      <div id="cars"></div>
+    </section>
+    <section>
+      <h2>つなぎ方と設定</h2>
+      <h3>車に入れるアドレス</h3><p>家の中: <span id="lanUrls"></span></p><p>外から: <span id="publicUrl"></span></p>
+      <h3>ビルドする PC からの自動送信</h3><p class="sub" id="tokenState"></p><button id="newToken">送信用の合言葉を作る</button>
+      <h3>アプリの署名</h3><p class="sub" id="keyState"></p><button id="setKey">鍵(app-update.pub.pem)を登録する</button><input id="keyFile" type="file" accept=".pem" hidden>
+      <h3>パスワード</h3><button id="changePw">パスワードを変える</button>
+    </section>
+    <section><h2>記録</h2><table><tbody id="log"></tbody></table></section>
+  </main>
+</div>
+<dialog id="dlg"><h2 id="dlgTitle"></h2><div id="dlgBody"></div><div class="row" style="justify-content:flex-end;margin-top:16px"><button id="dlgCancel">やめる</button><button id="dlgOk" class="main">決定</button></div></dialog>
+<div id="toast" role="status" hidden></div>
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const el = (tag, props, ...kids) => { const e = Object.assign(document.createElement(tag), props || {}); e.append(...kids.filter(k => k != null)); return e; };
+let state = null, toastTimer = 0;
+function toast(t) { $("toast").textContent = t; $("toast").hidden = false; clearTimeout(toastTimer); toastTimer = setTimeout(() => $("toast").hidden = true, 5000); }
+async function call(path, method = "GET", body) {
+  const r = await fetch("/api" + path, { method, headers: { "X-OpenCruise-Admin": "1", ...(body !== undefined ? { "Content-Type": "application/json" } : {}) }, body: body !== undefined ? JSON.stringify(body) : undefined });
+  const j = await r.json().catch(() => ({}));
+  if (r.status === 401 && path !== "/login") { start(); throw new Error("ログインし直してください"); }
+  if (!r.ok) throw new Error(j.error || "できませんでした(" + r.status + ")");
+  return j;
+}
+const act = async (work, done) => { try { const r = await work(); if (done) toast(done); await refresh(); return r; } catch (e) { toast(e.message); } };
+const size = n => n >= 2 ** 30 ? (n / 2 ** 30).toFixed(2) + " GB" : (n / 2 ** 20).toFixed(1) + " MB";
+const time = t => t ? new Date(t).toLocaleString("ja-JP", { dateStyle: "short", timeStyle: "short" }) : "";
+const pretty = b => b.length >= 12 ? `${b.slice(0, 4)}-${b.slice(4, 6)}-${b.slice(6, 8)} ${b.slice(8, 10)}:${b.slice(10, 12)}` : b;
+/* 確認・入力の小さな窓。やめたら null、決めたら read() の値 */
+function ask(title, body, { ok = "決定", cancel = true, danger = false, read = () => true } = {}) {
+  return new Promise(res => {
+    $("dlgTitle").textContent = title; $("dlgBody").replaceChildren(...[].concat(body)); $("dlgOk").textContent = ok; $("dlgCancel").hidden = !cancel;
+    $("dlgOk").className = danger ? "danger" : "main";
+    const d = $("dlg"); let value = null;
+    $("dlgOk").onclick = () => { value = read(); d.close(); }; $("dlgCancel").onclick = () => d.close(); d.onclose = () => res(value);
+    d.showModal(); const f = d.querySelector("input,textarea"); if (f) f.focus();
+  });
+}
+const showKey = (title, key, help) => ask(title, [el("div", { className: "key", textContent: key }), el("p", { textContent: help }), el("p", { className: "sub", textContent: "この画面を閉じると、もう表示できません。なくしたら作り直してください。" })], { ok: "閉じる", cancel: false });
+
+async function start() {
+  const s = await (await fetch("/api/session")).json();
+  $("app").hidden = !s.signedIn; $("login").hidden = s.signedIn;
+  if (s.signedIn) return refresh();
+  $("loginTitle").textContent = s.needPassword ? "はじめに: パスワードを決める" : "OpenCruise 更新サーバー";
+  $("loginHelp").textContent = !s.needPassword ? "" : s.canSetup ? "この管理画面を開くためのパスワードです(8 文字以上)" : "最初のパスワードは、サーバーのパソコン自身で http://localhost:8765/admin を開いて決めてください";
+  $("loginForm").hidden = s.needPassword && !s.canSetup;
+  $("loginForm").onsubmit = async e => { e.preventDefault(); $("loginError").textContent = "";
+    try { await call(s.needPassword ? "/setup" : "/login", "POST", { password: $("pw").value }); $("pw").value = ""; await start(); } catch (x) { $("loginError").textContent = x.message; } };
+}
+const sign = { valid: ["署名 OK", "ok", ""], unknown: ["署名あり(未確認)", "warn", "鍵を登録すると確かめられます"], none: ["署名なし", "warn", "署名に対応した車は受け付けません"], invalid: ["署名が合わない", "bad", ""], device: ["署名は車が確認", "sub", ""] };
+function releases(kind) {
+  const list = state.releases.filter(r => r.kind === kind);
+  if (!list.length) return [el("p", { className: "sub", textContent: "まだありません" })];
+  return list.map(r => {
+    const [text, cls, hint] = sign[r.signature] || sign.unknown;
+    const publish = async () => {
+      const old = list.find(x => x.published), older = old && old.build > r.build;
+      const lines = [el("p", { textContent: (kind === "app" ? "アプリ " : "OS ") + pretty(r.build) + " を車に配ります。" })];
+      if (older) lines.push(el("p", { className: "warn", textContent: "今の公開より古い版です。すでに新しい版が入っている車では「この版を入れる」と出て、手で押したときだけ戻ります。" }));
+      if (r.signature === "none") lines.push(el("p", { className: "warn", textContent: "署名がありません。署名に対応した版のアプリが入った車は受け付けません。" }));
+      if (await ask("公開する", lines, { ok: "公開する" })) act(() => call("/publish", "POST", { kind, build: r.build }), "公開しました");
+    };
+    return el("div", { className: "item" },
+      el("div", {}, el("div", {}, el("b", { textContent: pretty(r.build) }), r.version ? " ・ " + r.version : "", r.published ? el("span", { className: "tag ok", textContent: "公開中" }) : null, el("span", { className: "tag " + cls, textContent: text, title: hint })),
+        el("div", { className: "notes", textContent: r.notes || "(メモなし)" }),
+        el("div", { className: "sub", textContent: [size(r.size), time(r.added) + " に" + r.via + "で追加", r.source].filter(Boolean).join(" ・ ") })),
+      el("div", { className: "row" },
+        r.published ? el("button", { textContent: "公開をやめる", onclick: async () => { if (await ask("公開をやめる", el("p", { textContent: "車の「確認」で、この版が出なくなります。" }), { ok: "公開をやめる" })) act(() => call("/publish", "POST", { kind, build: "" }), "公開をやめました"); } })
+                    : el("button", { className: "main", textContent: "公開する", disabled: r.signature === "invalid", onclick: publish }),
+        el("button", { textContent: "メモ", onclick: async () => { const t = el("textarea", { rows: 6, value: r.notes, maxLength: 4000 }); const v = await ask("変更内容のメモ(車の画面に出ます)", t, { read: () => t.value }); if (v !== null) act(() => call("/notes", "POST", { kind, build: r.build, notes: v })); } }),
+        el("button", { className: "danger", textContent: "消す", disabled: r.published, title: r.published ? "公開中の版は消せません" : "", onclick: async () => { if (await ask("消す", el("p", { textContent: pretty(r.build) + " のファイルを、サーバーから消します。元に戻せません。" }), { ok: "消す", danger: true })) act(() => call(`/releases/${kind}/${r.build}`, "DELETE"), "消しました"); } })));
+  });
+}
+function cars() {
+  return state.cars.map(c => el("div", { className: "item" },
+    el("div", {}, el("b", { textContent: c.name }), c.enabled ? null : el("span", { className: "tag bad", textContent: "停止中" }), el("div", { className: "sub", textContent: c.lastSeen ? "外から最後に使った: " + time(c.lastSeen) : "まだ外から使われていません" })),
+    el("div", { className: "row" },
+      el("button", { textContent: c.enabled ? "止める" : "使えるようにする", onclick: () => act(() => call("/cars/" + c.id, "POST", { enabled: !c.enabled })) }),
+      el("button", { textContent: "合言葉を作り直す", onclick: async () => { if (!await ask("合言葉を作り直す", el("p", { textContent: "今の合言葉は使えなくなります。車に入れ直してください。" }), { ok: "作り直す" })) return; const r = await act(() => call(`/cars/${c.id}/key`, "POST")); if (r) showKey(c.name + " の合言葉", r.key, "車の「設定 → システム → アップデート」に入れてください(「-」は省けます)。"); } }),
+      el("button", { className: "danger", textContent: "消す", onclick: async () => { if (await ask("車の登録を消す", el("p", { textContent: c.name + " は、外から更新できなくなります。" }), { ok: "消す", danger: true })) act(() => call("/cars/" + c.id, "DELETE")); } }))));
+}
+async function refresh() {
+  state = await call("/state");
+  $("free").textContent = "空き " + size(state.free); $("inbox").textContent = state.inbox;
+  $("problems").replaceChildren(...state.problems.map(p => el("p", { className: "bad", textContent: p.file + ": " + p.reason })));
+  $("listApp").replaceChildren(...releases("app")); $("listOs").replaceChildren(...releases("os")); $("cars").replaceChildren(...cars());
+  $("lanUrls").replaceChildren(...state.lanUrls.flatMap((u, i) => [i ? " または " : "", el("code", { textContent: u })]));
+  $("publicUrl").replaceChildren(state.publicUrl ? el("code", { textContent: state.publicUrl }) : `Cloudflare Tunnel の行き先を http://127.0.0.1:${state.tunnelPort} にした、そのアドレス(https://…)`);
+  $("tokenState").textContent = state.hasUploadToken ? "作成済みです。作り直すと、前の合言葉は使えなくなります。" : "まだありません。作って、ビルドする PC の scripts/publish-update.sh --setup で入れてください。";
+  $("keyState").textContent = state.hasPublicKey ? "登録済み(鍵の番号 " + state.publicKeyId + ")。合わない更新ファイルは受け付けません。" : "まだありません。ビルドする PC から最初に送ったときに、自動で登録されます。";
+  $("log").replaceChildren(...state.log.map(l => el("tr", {}, el("td", { textContent: time(l.at) }), el("td", { textContent: l.text }))));
+}
+/* 送る: 8 MB ずつ。切れたら、届いた所を聞いて続きから */
+async function send(file) {
+  const bar = el("progress", { max: file.size, value: 0 }), label = el("p", { textContent: file.name }); const box = el("div", {}, label, bar); $("uploads").append(box);
+  const url = o => `/api/upload/${encodeURIComponent(file.name)}?size=${file.size}` + (o === undefined ? "" : `&offset=${o}`), headers = { "X-OpenCruise-Admin": "1" };
+  try {
+    let offset = null, retry = 0;
+    for (;;) {
+      try {
+        if (offset === null) { const r = await fetch(url(), { headers }); const j = await r.json().catch(() => ({})); if (!r.ok) throw Object.assign(new Error(j.error || "送れません"), { stop: true }); offset = j.offset; }
+        const r = await fetch(url(offset), { method: "PUT", headers, body: file.slice(offset, offset + 8 * 1024 * 1024) }); const j = await r.json().catch(() => ({}));
+        if (r.status === 409 && j.offset !== undefined) { offset = j.offset; continue; }
+        if (!r.ok) throw Object.assign(new Error(j.error || "送れません(" + r.status + ")"), { stop: r.status < 500 && j.offset === undefined });
+        offset = j.offset; bar.value = offset; retry = 0; label.textContent = file.name + (offset >= file.size ? " を確かめました" : " " + Math.floor(offset / file.size * 100) + "%");
+        if (j.done) { toast(j.already ? "同じものが、もう入っています" : "入りました。「公開する」を押すと配ります"); break; }
+      } catch (e) { if (e.stop || ++retry > 20) throw e; offset = null; label.textContent = file.name + " つなぎ直しています…"; await new Promise(r => setTimeout(r, 1500)); }
+    }
+    box.remove(); refresh();
+  } catch (e) { bar.remove(); label.className = "bad"; label.textContent = file.name + ": " + e.message; }
+}
+const sendAll = async files => { for (const f of files) await send(f); };
+$("pick").onclick = () => $("file").click(); $("file").onchange = () => { sendAll([...$("file").files]); $("file").value = ""; };
+for (const t of ["dragover", "dragenter"]) addEventListener(t, e => { e.preventDefault(); $("drop").classList.add("over"); });
+addEventListener("dragleave", e => { if (!e.relatedTarget) $("drop").classList.remove("over"); });
+addEventListener("drop", e => { e.preventDefault(); $("drop").classList.remove("over"); if (!$("app").hidden) sendAll([...e.dataTransfer.files]); });
+$("logout").onclick = async () => { await call("/logout", "POST").catch(() => {}); start(); };
+$("carForm").onsubmit = async e => { e.preventDefault(); const name = $("carName").value; const r = await act(() => call("/cars", "POST", { name })); if (r) { $("carName").value = ""; showKey(name + " の合言葉", r.key, "車の「設定 → システム → アップデート」に入れてください(「-」は省けます)。"); } };
+$("newToken").onclick = async () => { if (state.hasUploadToken && !await ask("送信用の合言葉を作り直す", el("p", { textContent: "前の合言葉は使えなくなります。" }), { ok: "作り直す" })) return; const r = await act(() => call("/upload-token", "POST")); if (r) showKey("送信用の合言葉", r.token, "ビルドする PC で bash scripts/publish-update.sh --setup を実行し、これを入れてください。"); };
+$("setKey").onclick = () => $("keyFile").click();
+$("keyFile").onchange = async () => { const f = $("keyFile").files[0]; $("keyFile").value = ""; if (f) act(async () => call("/public-key", "POST", { pem: await f.text() }), "登録しました"); };
+$("changePw").onclick = async () => { const a = el("input", { type: "password", autocomplete: "current-password" }), b = el("input", { type: "password", autocomplete: "new-password" }); const v = await ask("パスワードを変える", [el("label", {}, "今のパスワード", a), el("label", {}, "新しいパスワード(8 文字以上)", b)], { read: () => ({ current: a.value, password: b.value }) }); if (v) act(() => call("/password", "POST", v), "変えました"); };
+setInterval(() => { if (!$("app").hidden && !$("dlg").open && document.visibilityState === "visible") refresh().catch(() => {}); }, 10000);
+start();
+</script>
+</body>
+</html>

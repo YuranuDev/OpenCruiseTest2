@@ -60,6 +60,7 @@ OpenCruiseTest2ForAI/
 ├── docs/                    # ドキュメント・設計メモ・スクリーンショット・調査データ
 ├── patches/                 # aasdk や OS 向け修正の diff ファイル
 ├── scripts/                 # インストーラー / テスト映像生成 / Plymouth 起動画面作成
+├── server/update-server/    # 更新サーバー（Windows サービス。C# / .NET 10）。使い方はその中の README.md
 └── yocto/                   # Yocto 向けビルド設定
 ```
 

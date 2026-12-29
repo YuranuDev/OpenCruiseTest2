@@ -6,8 +6,11 @@
 # .ocapp の中身(ただの tar。圧縮しない):
 #   manifest.json    { "format": 1, "build": "<ビルド番号 YYYYMMDDhhmmss>", "version": "0.1.0", "created": "...",
 #                      "payload": "payload.tar.gz", "payloadSize": <バイト>, "payloadSha256": "...", "notes": "..." }
+#   manifest.sig     manifest.json の署名(ECDSA P-256 / SHA-256。鍵があるときだけ)。payload は manifest の sha256 で守られる
 #   payload.tar.gz   usr/bin/opencruise と usr/share/opencruise/(フォント・効果音・build-id)
 # 車のアプリ(UpdateManager)は manifest を読み、payload の sha256 を確かめてから /home/opencruise/app/versions/<build>/ に展開する。
+# 署名の鍵は環境変数 OPENCRUISE_APP_SIGNING_KEY(build-os.sh が <作業フォルダ>/app-keys/app-update.key.pem を渡す)。
+# 確かめる鍵(app-update.pub.pem)が入った版のアプリは、署名が無い・合わない更新ファイルを受け付けない。
 # 出力フォルダの index.json(ネット経由の更新で最初に読むもの)も、いちばん新しい .ocapp に合わせて作り直す。
 set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -65,7 +68,15 @@ if os.path.isfile(srcinfo):
 json.dump(m, open(path, "w"), ensure_ascii=False, indent=2)
 PY
 file="opencruise-app-$build.ocapp"
-tar -C "$tmp" -cf "$out/$file" manifest.json payload.tar.gz
+members=(manifest.json)
+key="${OPENCRUISE_APP_SIGNING_KEY:-}"
+if [ -n "$key" ]; then
+    openssl dgst -sha256 -sign "$key" -out "$tmp/manifest.sig" "$tmp/manifest.json" || { echo "エラー: 署名できません($key)" >&2; exit 1; }
+    members+=(manifest.sig)
+else
+    echo "注意: 署名の鍵がないので、署名なしで作ります(署名に対応した版の車は受け付けません)"
+fi
+tar -C "$tmp" -cf "$out/$file" "${members[@]}" payload.tar.gz
 echo "作りました: $out/$file(ビルド $build、$(du -h "$out/$file" | cut -f1))"
 [ -n "$src_text" ] && echo "ソース: $src_text" || echo "ソース: 記録がありません(古いビルド)"
 bash "$HERE/update-server.sh" --index-only "$out"

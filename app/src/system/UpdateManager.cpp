@@ -4,7 +4,9 @@
  */
 #include "UpdateManager.h"
 
+#include "UpdateSignature.h"
 #include "core/Log.h"
+#include "notification/NotificationManager.h"
 
 #include <QCoreApplication>
 #include <QCryptographicHash>
@@ -20,9 +22,12 @@
 #include <QProcess>
 #include <QMetaObject>
 #include <QRegularExpression>
+#include <QSettings>
+#include <QSslSocket>
 #include <QStandardPaths>
 #include <QStorageInfo>
 #include <QThread>
+#include <QTime>
 #include <QUrl>
 
 #include <algorithm>
@@ -71,11 +76,65 @@ QString prettyBuild(const QString &b) {
     if (b.size() < 12 || !validBuild(b)) return b;
     return QStringLiteral("%1-%2-%3 %4:%5").arg(b.mid(0, 4), b.mid(4, 2), b.mid(6, 2), b.mid(8, 2), b.mid(10, 2));
 }
+
+constexpr int kFirstCheckMs = 45 * 1000;             // 起動してから、最初の自動の確認まで(起動直後の忙しい間と、Wi-Fi がつながるまでを避ける)
+constexpr int kRetryCheckMs = 5 * 60 * 1000;         // 更新元に届かなかったとき、次に確かめるまで
+constexpr int kNextCheckMs = 6 * 60 * 60 * 1000;     // 届いたとき、次に確かめるまで
+constexpr int kDownloadTries = 6;                    // 1 バイトも進まない失敗が、これだけ続いたらあきらめる
+
+const QString kLanKey = QStringLiteral("update/lanUrl");
+const QString kOutsideKey = QStringLiteral("update/outsideUrl");
+const QString kCarKey = QStringLiteral("update/key");
+const QString kAutoKey = QStringLiteral("update/autoCheck");
+
+QSettings openStore() {
+    return QSettings(QSettings::IniFormat, QSettings::UserScope, QStringLiteral("OpenCruise"), QStringLiteral("OpenCruise"));
+}
+
+// 入力されたアドレスを「https://名前:ポート」の形にする(scheme は、書かれていないときに足すもの)。使えなければ空
+QString normalizeUrl(const QString &text, const QString &scheme) {
+    QString t = text.trimmed();
+    if (t.isEmpty()) return QString();
+    if (!t.contains(QStringLiteral("://"))) t.prepend(scheme + QStringLiteral("://"));
+    const QUrl url(t, QUrl::StrictMode);
+    if (!url.isValid() || url.host().isEmpty() || !url.userInfo().isEmpty()) return QString();
+    if (url.scheme() != QStringLiteral("http") && url.scheme() != QStringLiteral("https")) return QString();
+    QString out = url.toString(QUrl::RemoveQuery | QUrl::RemoveFragment);
+    while (out.endsWith(QLatin1Char('/'))) out.chop(1);
+    return out;
+}
+
+// 通信の失敗を、画面に出す短い文にする
+QString problemText(QNetworkReply *r) {
+    switch (r->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt()) {
+    case 401: return QStringLiteral("合言葉が違うか、止められています");
+    case 404: return QStringLiteral("ファイルがありません");
+    case 429: return QStringLiteral("失敗が続いたので止められています。数分待ってください");
+    default: break;
+    }
+    switch (r->error()) {
+    case QNetworkReply::HostNotFoundError: return QStringLiteral("名前が見つかりません");
+    case QNetworkReply::RemoteHostClosedError: return QStringLiteral("途中で切れました");
+    case QNetworkReply::ConnectionRefusedError: return QStringLiteral("サーバーが動いていません");
+    case QNetworkReply::OperationCanceledError:   // 時間切れ(setTransferTimeout)
+    case QNetworkReply::TimeoutError: return QStringLiteral("応答がありません");
+    case QNetworkReply::SslHandshakeFailedError: return QStringLiteral("相手の証明書を確かめられません。車の時計が合っているか見てください");
+    default: return r->errorString();
+    }
+}
 } // namespace
 
 UpdateManager::UpdateManager(QObject *parent) : QObject(parent) {
-    serverUrl_ = qEnvironmentVariable("OPENCRUISE_UPDATE_URL", QString::fromLatin1(kServerUrl));
-    while (serverUrl_.endsWith(QLatin1Char('/'))) serverUrl_.chop(1);
+    envUrl_ = normalizeUrl(qEnvironmentVariable("OPENCRUISE_UPDATE_URL"), QStringLiteral("http"));
+    {
+        const QSettings store = openStore();
+        lanUrl_ = normalizeUrl(store.value(kLanKey).toString(), QStringLiteral("http"));
+        if (lanUrl_.isEmpty()) lanUrl_ = QString::fromLatin1(kServerUrl);
+        outsideUrl_ = normalizeUrl(store.value(kOutsideKey).toString(), QStringLiteral("https"));
+        if (!outsideUrl_.startsWith(QStringLiteral("https://"))) outsideUrl_.clear();
+        carKey_ = store.value(kCarKey).toString();
+        autoCheck_ = store.value(kAutoKey, true).toBool();
+    }
 
     // 置き場所: 車では /home/opencruise/app(tmpfiles.d が作る)。無くて作れなければ(開発 PC など)、ユーザーのデータの場所
     appDir_ = qEnvironmentVariable("OPENCRUISE_APP_DIR", QStringLiteral("/home/opencruise/app"));
@@ -95,7 +154,11 @@ UpdateManager::UpdateManager(QObject *parent) : QObject(parent) {
     exeVersion_ = QFileInfo(QDir(exeDir + QStringLiteral("/../..")).canonicalPath()).fileName();
     log::info("UPDATE", QStringLiteral("running build %1 (%2), app dir %3, server %4")
                             .arg(currentBuild_, runningUpdate_ ? QStringLiteral("update") : QStringLiteral("builtin"),
-                                 appDir_, serverUrl_));
+                                 appDir_, envUrl_.isEmpty() ? lanUrl_ + (outsideUrl_.isEmpty() ? QString() : QStringLiteral(" / ") + outsideUrl_)
+                                                           : envUrl_));
+    publicKeyPath_ = exeDir + QStringLiteral("/../share/opencruise/app-update.pub.pem");
+    if (!QFileInfo::exists(publicKeyPath_)) log::warn("UPDATE", QStringLiteral("no app-update.pub.pem: update signatures are not checked"));
+    if (!outsideUrl_.isEmpty() && !QSslSocket::supportsSsl()) log::warn("UPDATE", QStringLiteral("this Qt has no TLS support: https is unavailable"));
     const QString bad = rolledBackFrom();
     if (!bad.isEmpty()) log::warn("UPDATE", QStringLiteral("%1 was rolled back by opencruise-launch").arg(bad));
 
@@ -133,6 +196,11 @@ UpdateManager::UpdateManager(QObject *parent) : QObject(parent) {
     osGoodTimer_.setInterval(30000);
     connect(&osGoodTimer_, &QTimer::timeout, this, &UpdateManager::markOsGood);
     if (osSupported_) osGoodTimer_.start();
+
+    // 新しい版があるかを自動で確かめて、あれば知らせる(入れるのは設定画面で押したときだけ)
+    autoTimer_.setSingleShot(true);
+    connect(&autoTimer_, &QTimer::timeout, this, [this]() { startCheck(true); });
+    if (autoCheck_) autoTimer_.start(kFirstCheckMs);
 }
 
 UpdateManager::~UpdateManager() {
@@ -284,61 +352,187 @@ void UpdateManager::scanUsb() {
     }
 }
 
-// ---------------------------------------------------------------- ネット
-void UpdateManager::checkNetwork() {
-    if (reply_) return;
+// ---------------------------------------------------------------- ネットの更新元
+QString UpdateManager::setLanUrl(const QString &url) {
+    const bool reset = url.trimmed().isEmpty();
+    const QString u = reset ? QString::fromLatin1(kServerUrl) : normalizeUrl(url, QStringLiteral("http"));
+    if (u.isEmpty()) return QStringLiteral("アドレスの形が正しくありません(例: 192.168.1.10:8765)");
+    if (u == lanUrl_) return QString();
+    lanUrl_ = u;
+    QSettings store = openStore();
+    if (reset) store.remove(kLanKey);
+    else store.setValue(kLanKey, u);
+    log::info("UPDATE", QStringLiteral("LAN server: %1").arg(u));
+    emit sourceChanged();
+    return QString();
+}
+
+QString UpdateManager::setOutsideUrl(const QString &url) {
+    const QString u = normalizeUrl(url, QStringLiteral("https"));
+    if (u.isEmpty() && !url.trimmed().isEmpty()) return QStringLiteral("アドレスの形が正しくありません(例: update.example.com)");
+    // 合言葉を平文で流さないため、https だけにする
+    if (!u.isEmpty() && !u.startsWith(QStringLiteral("https://"))) return QStringLiteral("外からのアドレスは https:// だけ使えます");
+    if (u == outsideUrl_) return QString();
+    outsideUrl_ = u;
+    openStore().setValue(kOutsideKey, u);
+    log::info("UPDATE", QStringLiteral("outside server: %1").arg(u.isEmpty() ? QStringLiteral("(none)") : u));
+    emit sourceChanged();
+    return QString();
+}
+
+QString UpdateManager::setCarKey(const QString &key) {
+    QString k;
+    for (const QChar c : key.toUpper())
+        if ((c >= QLatin1Char('A') && c <= QLatin1Char('Z')) || (c >= QLatin1Char('0') && c <= QLatin1Char('9'))) k += c;
+    if (!k.isEmpty() && k.size() != 16) return QStringLiteral("合言葉は 16 文字です(今は %1 文字)").arg(k.size());
+    if (k == carKey_) return QString();
+    carKey_ = k;
+    openStore().setValue(kCarKey, k);
+    log::info("UPDATE", k.isEmpty() ? QStringLiteral("car key removed") : QStringLiteral("car key set"));
+    emit sourceChanged();
+    return QString();
+}
+
+void UpdateManager::setAutoCheck(bool on) {
+    if (on == autoCheck_) return;
+    autoCheck_ = on;
+    openStore().setValue(kAutoKey, on);
+    if (on) autoTimer_.start(kFirstCheckMs);
+    else autoTimer_.stop();
+    emit sourceChanged();
+}
+
+// 試す順。家の中 → 外から(合言葉が無ければ、必ず断られるので試さない)
+QList<UpdateManager::Source> UpdateManager::sources() const {
+    if (!envUrl_.isEmpty()) return { { envUrl_, QStringLiteral("OPENCRUISE_UPDATE_URL"), envUrl_.startsWith(QStringLiteral("https://")) } };
+    QList<Source> list = { { lanUrl_, QStringLiteral("家の中"), false } };
+    if (!outsideUrl_.isEmpty() && !carKey_.isEmpty()) list.append({ outsideUrl_, QStringLiteral("外から"), true });
+    return list;
+}
+
+QNetworkRequest UpdateManager::requestFor(const Source &source, const QString &file) const {
+    QNetworkRequest req(QUrl(source.url + QLatin1Char('/') + QString::fromUtf8(QUrl::toPercentEncoding(file))));
+    req.setAttribute(QNetworkRequest::CacheLoadControlAttribute, QNetworkRequest::AlwaysNetwork);
+    // 転送先(別のホスト)へ合言葉を送らない
+    req.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::SameOriginRedirectPolicy);
+    // 圧縮すると、続きから取るときの位置がずれる
+    req.setRawHeader("Accept-Encoding", "identity");
+    if (source.outside && !carKey_.isEmpty() && source.url.startsWith(QStringLiteral("https://"))) req.setRawHeader("X-OpenCruise-Key", carKey_.toLatin1());
+    return req;
+}
+
+// ---------------------------------------------------------------- ネットの確認
+void UpdateManager::checkNetwork() { startCheck(false); }
+
+void UpdateManager::startCheck(bool automatic) {
+    // 更新の途中・入れ終わって再起動を待っているときは、自動では確かめない
+    if (automatic && state_ != QStringLiteral("idle") && state_ != QStringLiteral("error")) { autoTimer_.start(kRetryCheckMs); return; }
+    ++checkSerial_;
+    if (check_) check_->abort();   // 前の確認(自動)の途中なら、やり直す
     netStatus_ = QStringLiteral("確認しています…");
     emit netUpdateChanged();
-    QNetworkRequest req(QUrl(serverUrl_ + QStringLiteral("/index.json")));
-    req.setTransferTimeout(8000);
-    req.setAttribute(QNetworkRequest::CacheLoadControlAttribute, QNetworkRequest::AlwaysNetwork);
-    reply_ = net_.get(req);
-    QNetworkReply *r = reply_;
-    connect(r, &QNetworkReply::finished, this, [this, r]() {
+    checkSource(sources(), 0, automatic, QString());
+}
+
+void UpdateManager::checkSource(const QList<Source> &list, int index, bool automatic, const QString &problems) {
+    const Source source = list.at(index);
+    QNetworkRequest req = requestFor(source, QStringLiteral("index.json"));
+    // 家の中は、外にいるときに待たされないよう短く
+    req.setTransferTimeout(source.outside || list.size() == 1 ? 12000 : 4000);
+    QNetworkReply *r = net_.get(req);
+    check_ = r;
+    const int serial = checkSerial_;
+    connect(r, &QNetworkReply::finished, this, [this, r, list, index, automatic, problems, source, serial]() {
         r->deleteLater();
-        reply_ = nullptr;
-        netUpdate_.clear();
-        netOsUpdate_.clear();
-        if (r->error() != QNetworkReply::NoError) {
-            netStatus_ = QStringLiteral("更新元に届きません(%1)").arg(r->errorString());
-            log::info("UPDATE", QStringLiteral("check %1 failed: %2").arg(serverUrl_, r->errorString()));
-            emit netUpdateChanged();
+        if (serial != checkSerial_) return;   // やり直した
+        check_ = nullptr;
+        const QByteArray body = r->read(1 << 20);
+        // 店の Wi-Fi のログイン画面など、別のものが返ることがあるので、JSON のときだけ届いたとみなす
+        const bool json = r->error() == QNetworkReply::NoError && QJsonDocument::fromJson(body).isObject();
+        if (json) {
+            foundAt_ = index;
+            applyIndex(body, source);
+            notifyFound(automatic);
+            finishCheck(true);
             return;
         }
-        const QJsonObject index = QJsonDocument::fromJson(r->readAll()).object();
-        const auto entryOf = [](const QJsonObject &o) {
-            const QString build = o.value(QStringLiteral("build")).toString();
-            const QString file = o.value(QStringLiteral("file")).toString();
-            return validBuild(build) && !file.isEmpty() && !file.contains(QLatin1Char('/')) ? o.toVariantMap() : QVariantMap();
-        };
-        netUpdate_ = entryOf(index.value(QStringLiteral("app")).toObject());
-        // OS の更新は、A/B に対応した OS のときだけ出す
-        if (osSupported_) netOsUpdate_ = entryOf(index.value(QStringLiteral("os")).toObject());
-        QStringList found;
-        if (!netUpdate_.isEmpty()) {
-            const QString build = netUpdate_.value(QStringLiteral("build")).toString();
-            netUpdate_.insert(QStringLiteral("buildText"), prettyBuild(build));
-            netUpdate_.insert(QStringLiteral("newer"), newer(build));
-            netUpdate_.insert(QStringLiteral("current"), build == currentBuild_);
-            if (newer(build)) found << QStringLiteral("アプリ");
+        const QString problem = r->error() == QNetworkReply::NoError ? QStringLiteral("更新サーバーではないものが応答しました") : problemText(r);
+        log::info("UPDATE", QStringLiteral("check %1 failed: %2").arg(source.url, r->error() == QNetworkReply::NoError ? QStringLiteral("not JSON") : r->errorString()));
+        const QString all = (problems.isEmpty() ? QString() : problems + QStringLiteral(" / ")) + source.name + QStringLiteral(": ") + problem;
+        if (index + 1 < list.size()) { checkSource(list, index + 1, automatic, all); return; }
+        // 自動の確認で届かなかったときは、前に見つけた版の表示を残す(車で出かけただけで消さない)
+        if (!automatic) {
+            netUpdate_.clear();
+            netOsUpdate_.clear();
         }
-        if (!netOsUpdate_.isEmpty()) {
-            const QString build = netOsUpdate_.value(QStringLiteral("build")).toString();
-            netOsUpdate_.insert(QStringLiteral("buildText"), prettyBuild(build));
-            netOsUpdate_.insert(QStringLiteral("newer"), newerOs(build));
-            netOsUpdate_.insert(QStringLiteral("current"), build == osBuild_);
-            if (newerOs(build)) found << QStringLiteral("OS");
-        }
-        if (netUpdate_.isEmpty() && netOsUpdate_.isEmpty()) netStatus_ = QStringLiteral("更新元に更新ファイルがありません");
-        else if (found.isEmpty()) netStatus_ = QStringLiteral("最新です");
-        else netStatus_ = QStringLiteral("新しい版があります(%1)").arg(found.join(QStringLiteral("・")));
-        log::info("UPDATE", QStringLiteral("server has app %1 / OS %2 (%3)")
-                                .arg(netUpdate_.value(QStringLiteral("build")).toString(),
-                                     netOsUpdate_.value(QStringLiteral("build")).toString(), netStatus_));
-        emit netUpdateChanged();
+        QString text = QStringLiteral("更新元に届きません(%1)").arg(all);
+        if (envUrl_.isEmpty() && !outsideUrl_.isEmpty() && carKey_.isEmpty()) text += QStringLiteral("。外から使うには合言葉を入れてください");
+        netStatus_ = text;
+        const int status = r->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+        // 合言葉が違うときに 5 分ごとに繰り返すと、サーバーに止められるので、届いたときと同じ間をあける
+        finishCheck(status == 401 || status == 429);
     });
 }
 
+void UpdateManager::finishCheck(bool reached) {
+    if (autoCheck_) autoTimer_.start(reached ? kNextCheckMs : kRetryCheckMs);
+    emit netUpdateChanged();
+}
+
+void UpdateManager::applyIndex(const QByteArray &json, const Source &source) {
+    const QJsonObject index = QJsonDocument::fromJson(json).object();
+    const auto entryOf = [](const QJsonObject &o) {
+        const QString build = o.value(QStringLiteral("build")).toString();
+        const QString file = o.value(QStringLiteral("file")).toString();
+        return validBuild(build) && !file.isEmpty() && !file.contains(QLatin1Char('/')) && !file.startsWith(QLatin1Char('.'))
+                   ? o.toVariantMap() : QVariantMap();
+    };
+    netUpdate_ = entryOf(index.value(QStringLiteral("app")).toObject());
+    // OS の更新は、A/B に対応した OS のときだけ出す
+    netOsUpdate_ = osSupported_ ? entryOf(index.value(QStringLiteral("os")).toObject()) : QVariantMap();
+    QStringList found;
+    if (!netUpdate_.isEmpty()) {
+        const QString build = netUpdate_.value(QStringLiteral("build")).toString();
+        netUpdate_.insert(QStringLiteral("buildText"), prettyBuild(build));
+        netUpdate_.insert(QStringLiteral("newer"), newer(build));
+        netUpdate_.insert(QStringLiteral("current"), build == currentBuild_);
+        if (newer(build)) found << QStringLiteral("アプリ");
+    }
+    if (!netOsUpdate_.isEmpty()) {
+        const QString build = netOsUpdate_.value(QStringLiteral("build")).toString();
+        netOsUpdate_.insert(QStringLiteral("buildText"), prettyBuild(build));
+        netOsUpdate_.insert(QStringLiteral("newer"), newerOs(build));
+        netOsUpdate_.insert(QStringLiteral("current"), build == osBuild_);
+        if (newerOs(build)) found << QStringLiteral("OS");
+    }
+    if (netUpdate_.isEmpty() && netOsUpdate_.isEmpty()) netStatus_ = QStringLiteral("更新元に更新ファイルがありません");
+    else if (found.isEmpty()) netStatus_ = QStringLiteral("最新です");
+    else netStatus_ = QStringLiteral("新しい版があります(%1)").arg(found.join(QStringLiteral("・")));
+    netStatus_ += QStringLiteral(" ・ %1 ・ %2").arg(source.name, QTime::currentTime().toString(QStringLiteral("H:mm")));
+    log::info("UPDATE", QStringLiteral("server %1 has app %2 / OS %3")
+                            .arg(source.url, netUpdate_.value(QStringLiteral("build")).toString(),
+                                 netOsUpdate_.value(QStringLiteral("build")).toString()));
+}
+
+// 新しい版が見つかったことを通知する(自動の確認のときだけ。同じ版は起動ごとに 1 回)
+void UpdateManager::notifyFound(bool automatic) {
+    QStringList what;
+    const auto add = [&](const QVariantMap &entry, QString &notified, bool pending, const QString &name) {
+        const QString build = entry.value(QStringLiteral("build")).toString();
+        if (!entry.value(QStringLiteral("newer")).toBool() || build == notified || pending) return;
+        notified = build;
+        what << name + QLatin1Char(' ') + prettyBuild(build);
+    };
+    add(netUpdate_, notifiedApp_, job_ == QStringLiteral("app") && netUpdate_.value(QStringLiteral("build")).toString() == pendingBuild_, QStringLiteral("アプリ"));
+    add(netOsUpdate_, notifiedOs_, rebootRequired_, QStringLiteral("OS"));
+    if (!automatic || what.isEmpty()) return;   // 手で確かめたときは、設定画面に出ている
+    log::info("UPDATE", QStringLiteral("notifying about a new version"));
+    NotificationManager::notify(QStringLiteral("新しい版があります"),
+                                what.join(QStringLiteral(" ・ ")) + QStringLiteral("(設定 > システム > アップデート で入れられます)"),
+                                NotificationManager::Info, QStringLiteral("system_update"), 8000);
+}
+
+// ---------------------------------------------------------------- ネットからダウンロード
 void UpdateManager::installNetwork() { startDownload(netUpdate_, false); }
 
 void UpdateManager::installOsNetwork() {
@@ -351,66 +545,163 @@ void UpdateManager::startDownload(const QVariantMap &entry, bool os) {
     const QString file = entry.value(QStringLiteral("file")).toString();
     if (file.isEmpty()) return;
     cancelled_ = false;
+    diskError_ = false;
+    downloadRestarted_ = false;
     ++serial_;
     job_ = os ? QStringLiteral("os") : QStringLiteral("app");
     downloadOs_ = os;
-    QDir().mkpath(appPath(QStringLiteral("download")));
-    downloadPath_ = appPath(QStringLiteral("download/") + file);
+    downloadFile_ = file;
+    downloadSize_ = std::max<qint64>(0, entry.value(QStringLiteral("size")).toLongLong());
+    downloadTries_ = 0;
+    downloadSource_ = foundAt_;   // 確認で届いた更新元から始める
     expectSha_ = entry.value(QStringLiteral("sha256")).toString().toLatin1().toLower();
-    // OS の更新ファイルは大きい(数百 MB)ので、置き場所に入るかを先に確かめる(前のダウンロードの残りは消してから)
-    QDir(appPath(QStringLiteral("download"))).removeRecursively();
-    QDir().mkpath(appPath(QStringLiteral("download")));
-    const qint64 size = entry.value(QStringLiteral("size")).toLongLong();
-    const qint64 avail = QStorageInfo(appPath(QStringLiteral("download"))).bytesAvailable();
-    if (size > 0 && avail >= 0 && avail < size + 64LL * 1024 * 1024) {
+    const QString dirPath = appPath(QStringLiteral("download"));
+    QDir().mkpath(dirPath);
+    downloadPath_ = dirPath + QLatin1Char('/') + file;
+    // 途中までのファイルの名前には sha256 の頭を入れる(同じ名前で中身の違うものの続きを、つなげてしまわないように)
+    const QString partName = file + QLatin1Char('.') + QString::fromLatin1(expectSha_.left(12)) + QStringLiteral(".part");
+    const QDir dir(dirPath);
+    for (const QString &f : dir.entryList(QDir::Files | QDir::Hidden))
+        if (f != partName || expectSha_.isEmpty()) QFile::remove(dir.filePath(f));   // 別の版の残りを消す
+    // OS の更新ファイルは大きい(数百 MB)ので、置き場所に入るかを先に確かめる
+    const qint64 have = QFileInfo(dir.filePath(partName)).size();
+    const qint64 need = std::max<qint64>(0, downloadSize_ - have);
+    const qint64 avail = QStorageInfo(dirPath).bytesAvailable();
+    if (downloadSize_ > 0 && avail >= 0 && avail < need + 64LL * 1024 * 1024) {
         fail(QStringLiteral("空きが足りません(要るのは %1 MB、空きは %2 MB)")
-                 .arg((size + 64LL * 1024 * 1024) / 1048576).arg(avail / 1048576));
+                 .arg((need + 64LL * 1024 * 1024) / 1048576).arg(avail / 1048576));
         return;
     }
     delete download_;
-    download_ = new QFile(downloadPath_ + QStringLiteral(".part"), this);
-    if (!download_->open(QIODevice::WriteOnly | QIODevice::Truncate)) {
-        fail(QStringLiteral("ダウンロード先に書けません: %1").arg(download_->fileName()));
+    download_ = new QFile(dir.filePath(partName), this);
+    if (!download_->open(QIODevice::ReadWrite)) {   // ReadWrite: 前の中身を残して開く
+        const QString name = download_->fileName();
+        closeDownload(false);
+        fail(QStringLiteral("ダウンロード先に書けません: %1").arg(name));
         return;
     }
+    if (downloadSize_ > 0 && download_->size() > downloadSize_) download_->resize(0);
+    if (download_->size() > 0) log::info("UPDATE", QStringLiteral("resuming %1 at %2 bytes").arg(file).arg(download_->size()));
     setProgress(0);
     stage_ = 1;
     setState(QStringLiteral("downloading"), os ? QStringLiteral("OS をダウンロードしています") : QStringLiteral("ダウンロードしています"));
-    QNetworkRequest req(QUrl(serverUrl_ + QLatin1Char('/') + QString::fromUtf8(QUrl::toPercentEncoding(file))));
-    req.setTransferTimeout(30000);
-    reply_ = net_.get(req);
-    QNetworkReply *r = reply_;
-    connect(r, &QNetworkReply::readyRead, this, [this, r]() { if (download_) download_->write(r->readAll()); });
-    connect(r, &QNetworkReply::downloadProgress, this, [this](qint64 got, qint64 total) {
-        if (total > 0) setProgress(double(got) / double(total));
-    });
-    connect(r, &QNetworkReply::finished, this, &UpdateManager::finishDownload);
+    requestDownload();
 }
 
-void UpdateManager::finishDownload() {
+// 持っている分の続きを取る
+void UpdateManager::requestDownload() {
+    downloadHave_ = download_->size();
+    download_->seek(downloadHave_);
+    if (downloadSize_ > 0 && downloadHave_ == downloadSize_) { verifyDownload(); return; }   // もう全部ある
+    const QList<Source> list = sources();
+    const Source source = list.at(downloadSource_ % list.size());
+    QNetworkRequest req = requestFor(source, downloadFile_);
+    req.setTransferTimeout(20000);
+    if (downloadHave_ > 0) req.setRawHeader("Range", "bytes=" + QByteArray::number(downloadHave_) + "-");
+    log::info("UPDATE", QStringLiteral("downloading %1 from %2 (offset %3)").arg(downloadFile_, source.url).arg(downloadHave_));
+    QNetworkReply *r = net_.get(req);
+    reply_ = r;
+    connect(r, &QNetworkReply::metaDataChanged, this, [this, r]() {
+        // 続きからに対応していない相手は、最初から全部送ってくる(200)
+        if (r == reply_ && download_ && downloadHave_ > 0 && r->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt() == 200) {
+            download_->resize(0);
+            download_->seek(0);
+            downloadHave_ = 0;
+        }
+    });
+    connect(r, &QNetworkReply::readyRead, this, [this, r]() {
+        if (r != reply_ || !download_) return;
+        const int status = r->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+        if (status != 200 && status != 206) return;   // エラーのページは書かない
+        const QByteArray data = r->readAll();
+        if (data.isEmpty()) return;
+        if (download_->write(data) != data.size()) { diskError_ = true; r->abort(); return; }
+        downloadTries_ = 0;
+        if (downloadSize_ > 0) setProgress(std::min(1.0, double(download_->pos()) / double(downloadSize_)));
+    });
+    connect(r, &QNetworkReply::finished, this, [this, r]() {
+        if (r == reply_) downloadFinished();
+        else r->deleteLater();
+    });
+}
+
+void UpdateManager::downloadFinished() {
     QNetworkReply *r = reply_;
     reply_ = nullptr;
-    if (!r) return;
     r->deleteLater();
-    if (download_) download_->write(r->readAll());
-    const QString part = downloadPath_ + QStringLiteral(".part");
-    if (download_) { download_->close(); download_->deleteLater(); download_ = nullptr; }
-    if (cancelled_) { QFile::remove(part); return; }
-    if (r->error() != QNetworkReply::NoError) {
-        QFile::remove(part);
-        fail(QStringLiteral("ダウンロードできませんでした(%1)").arg(r->errorString()));
+    if (cancelled_ || !download_) return;   // cancel() が片付ける
+    const int status = r->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+    if (!diskError_ && (status == 200 || status == 206)) {
+        const QByteArray rest = r->readAll();
+        if (!rest.isEmpty() && download_->write(rest) != rest.size()) diskError_ = true;
+    }
+    if (!download_->flush()) diskError_ = true;
+    if (diskError_) {
+        closeDownload(true);
+        fail(QStringLiteral("ダウンロードしたものを書き込めませんでした(空きを確かめてください)"));
         return;
     }
+    if (status == 416) download_->resize(0);   // 続きの位置が合わない。最初から取り直す
+    const bool complete = downloadSize_ <= 0 || download_->size() == downloadSize_;
+    if (r->error() == QNetworkReply::NoError && complete) { verifyDownload(); return; }
+    if (downloadSize_ > 0 && download_->size() > downloadSize_) download_->resize(0);   // 更新元のファイルが変わった
+    retryDownload(r->error() == QNetworkReply::NoError ? QStringLiteral("途中で切れました") : problemText(r));
+}
+
+// 切れたら、少し待って続きから。家を出た・着いたときのために、更新元を交互に変える
+void UpdateManager::retryDownload(const QString &reason) {
+    ++downloadTries_;
+    log::warn("UPDATE", QStringLiteral("download interrupted at %1 / %2 bytes (%3)").arg(download_->size()).arg(downloadSize_).arg(reason));
+    if (downloadTries_ >= kDownloadTries) {
+        const qint64 have = download_->size();
+        closeDownload(expectSha_.isEmpty());
+        fail(QStringLiteral("ダウンロードできませんでした(%1)%2").arg(reason, have > 0 && !expectSha_.isEmpty()
+                 ? QStringLiteral("。%1 MB まで取ってあるので、もう一度押すと続きから始めます").arg(have / 1048576) : QString()));
+        return;
+    }
+    ++downloadSource_;
+    setState(QStringLiteral("downloading"), QStringLiteral("つなぎ直しています(%1)").arg(reason));
+    const int serial = serial_;
+    QTimer::singleShot(std::min(2000 * downloadTries_, 10000), this, [this, serial]() {
+        if (serial != serial_ || !download_) return;
+        setState(QStringLiteral("downloading"), downloadOs_ ? QStringLiteral("OS をダウンロードしています") : QStringLiteral("ダウンロードしています"));
+        requestDownload();
+    });
+}
+
+void UpdateManager::closeDownload(bool removeFile) {
+    if (!download_) return;
+    download_->close();
+    if (removeFile) download_->remove();
+    download_->deleteLater();
+    download_ = nullptr;
+}
+
+void UpdateManager::verifyDownload() {
+    const QString part = download_->fileName();
+    download_->close();   // 壊れていたら、同じファイルをもう一度開いて最初から取り直す
     stage_ = 2;
     setState(QStringLiteral("downloading"), QStringLiteral("ダウンロードしたファイルを確かめています"));
     const int serial = serial_;
-    hashFile(part, [this, part, serial](const QByteArray &sha) {
+    const bool resumed = downloadHave_ > 0;
+    hashFile(part, [this, part, serial, resumed](const QByteArray &sha) {
         if (serial != serial_) return;
         if (!expectSha_.isEmpty() && sha != expectSha_) {
-            QFile::remove(part);
+            // 続きからつないだものなら、前の分が壊れていた(電源が切れたなど)かもしれないので、一度だけ最初から取り直す
+            if (resumed && !downloadRestarted_ && download_->open(QIODevice::ReadWrite | QIODevice::Truncate)) {
+                log::warn("UPDATE", QStringLiteral("resumed download is corrupted; starting over"));
+                downloadRestarted_ = true;
+                stage_ = 1;
+                setProgress(0);
+                setState(QStringLiteral("downloading"), QStringLiteral("最初からダウンロードし直しています"));
+                requestDownload();
+                return;
+            }
+            closeDownload(true);
             fail(QStringLiteral("ダウンロードしたファイルが壊れています(sha256 が合いません)"));
             return;
         }
+        closeDownload(false);
         QFile::remove(downloadPath_);
         QFile::rename(part, downloadPath_);
         // installFile は idle のときだけ始まる。ここで setState(idle) を通知すると、画面の「作業中」の表示が一瞬消えて
@@ -427,6 +718,7 @@ void UpdateManager::cancel() {
     ++serial_;
     for (QThread *t : std::as_const(workers_)) t->requestInterruption();   // 確認(sha256)の途中なら読むのをやめる
     if (reply_) reply_->abort();
+    closeDownload(true);
     QDir(appPath(QStringLiteral("tmp"))).removeRecursively();
     setProgress(-1);
     setState(QStringLiteral("idle"), QStringLiteral("やめました"));
@@ -513,16 +805,35 @@ void UpdateManager::installFile(const QString &path) {
     stage_ = 2;
     setState(QStringLiteral("installing"), QStringLiteral("更新ファイルを開いています"));
     runTar({ QStringLiteral("-xf"), path, QStringLiteral("-C"), tmp, QStringLiteral("manifest.json"), QStringLiteral("payload.tar.gz") },
-           [this, tmp](bool ok, const QString &err) {
+           [this, tmp, path](bool ok, const QString &err) {
                if (!ok) { fail(QStringLiteral("更新ファイルを開けません(%1)").arg(err)); return; }
-               continueInstall(tmp);
+               // 署名は無いこともあるので別に取り出す(無ければ失敗するだけ。無いことの扱いは continueInstall)
+               runTar({ QStringLiteral("-xf"), path, QStringLiteral("-C"), tmp, QStringLiteral("manifest.sig") },
+                      [this, tmp](bool, const QString &) { continueInstall(tmp); });
            });
 }
 
 void UpdateManager::continueInstall(const QString &tmpDir) {
     QFile mf(tmpDir + QStringLiteral("/manifest.json"));
     if (!mf.open(QIODevice::ReadOnly)) { fail(QStringLiteral("更新ファイルに manifest.json がありません")); return; }
-    const QJsonObject m = QJsonDocument::fromJson(mf.readAll()).object();
+    const QByteArray manifest = mf.readAll();
+    QByteArray signature;
+    QFile sf(tmpDir + QStringLiteral("/manifest.sig"));
+    if (sf.open(QIODevice::ReadOnly)) signature = sf.read(4096);
+    switch (verifyUpdateSignature(manifest, signature, publicKeyPath_)) {
+    case SignatureResult::Valid: log::info("UPDATE", QStringLiteral("signature OK")); break;
+    case SignatureResult::NoKey: log::warn("UPDATE", QStringLiteral("signature not checked (no app-update.pub.pem in this version)")); break;
+    case SignatureResult::Missing:
+        fail(QStringLiteral("署名が無い更新ファイルなので入れません。scripts/build-os.sh で作ったものを使ってください"));
+        return;
+    case SignatureResult::Invalid:
+        fail(QStringLiteral("署名が合わない更新ファイルなので入れません(この車の版とは別の鍵で作られたか、書き換えられています)"));
+        return;
+    case SignatureResult::BadKey:
+        fail(QStringLiteral("署名を確かめる鍵が読めないので入れません(app-update.pub.pem)"));
+        return;
+    }
+    const QJsonObject m = QJsonDocument::fromJson(manifest).object();
     const QString build = m.value(QStringLiteral("build")).toString();
     if (m.value(QStringLiteral("format")).toInt() != 1 || !validBuild(build)) {
         fail(QStringLiteral("この更新ファイルの形式には対応していません"));

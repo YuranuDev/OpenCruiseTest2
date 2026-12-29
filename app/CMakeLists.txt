@@ -1,6 +1,7 @@
 find_package(Qt6 6.4 REQUIRED COMPONENTS Core Gui Qml Quick QuickControls2 Multimedia Network)
 find_package(PkgConfig REQUIRED)
 find_package(Threads REQUIRED)
+find_package(OpenSSL REQUIRED COMPONENTS Crypto)   # アプリの更新ファイルの署名の確認(src/system/UpdateSignature)
 pkg_check_modules(OPENH264 REQUIRED IMPORTED_TARGET openh264)   # H.264 デコード(src/androidauto/H264Decoder)
 
 qt_standard_project_setup()
@@ -73,6 +74,7 @@ qt_add_executable(opencruise
     src/system/SystemStats.cpp
     src/system/ShutdownManager.cpp
     src/system/UpdateManager.cpp
+    src/system/UpdateSignature.cpp
     src/system/WifiManager.cpp
     src/system/HardwareSetup.cpp
     src/androidauto/PhoneStatus.cpp
@@ -252,7 +254,7 @@ target_include_directories(opencruise PRIVATE
 target_link_libraries(opencruise PRIVATE
     Qt6::Core Qt6::Gui Qt6::Qml Qt6::Quick Qt6::QuickControls2 Qt6::Multimedia Qt6::Network
     opencruise_aa
-    PkgConfig::OPENH264)
+    PkgConfig::OPENH264 OpenSSL::Crypto)
 if(OPENCRUISE_ENABLE_AASDK)
     target_compile_definitions(opencruise PRIVATE OPENCRUISE_WITH_AASDK)
 endif()

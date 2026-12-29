@@ -1,5 +1,6 @@
 // 設定「システム > アップデート」: アプリと OS の更新(updater = UpdateManager)。
-//   今の版 / USB メモリにある更新ファイル / ネット(開発 PC の scripts/update-server.sh)の更新 / 進み具合と再起動 / 前の版に戻す /
+//   今の版 / USB メモリにある更新ファイル / ネット(更新サーバー server/update-server か、開発 PC の scripts/update-server.sh)の更新 /
+//   更新元のアドレスと合言葉 / 進み具合と再起動 / 前の版に戻す /
 //   OS の更新(A/B。動いていない方の面へ書き、本体の再起動で切り替わる)
 // 走行中(車速 5 km/h 以上)は更新を始めない(再起動で画面が消えるため)。
 // 更新ファイルは scripts/build-os.sh --app-update(アプリ .ocapp)/ --os-update(OS .raucb)で作る
@@ -30,6 +31,12 @@ SettingsPage {
         function onStateChanged() { if (updater.stage === 1) page.sawDownload = true }
     }
     Timer { interval: 1000; repeat: true; running: page.busy; onTriggered: page.elapsed++ }
+
+    // 文字の欄を選んだら、画面キーボードに隠れない高さまで動かす(いちばん下の欄でも動かせるよう、選んでいる間は下に余白を足す)
+    readonly property bool typing: lanField.activeFocus || outsideField.activeFocus || keyField.activeFocus
+    bottomMargin: typing ? height * 0.5 : 0
+    onTypingChanged: if (!typing) returnToBounds()
+    function reveal(field) { contentY = Math.max(0, field.mapToItem(contentItem, 0, 0).y - 110 * unit) }
 
     function sizeText(n) { return n >= 1048576 ? (n / 1048576).toFixed(1) + " MB" : Math.max(1, Math.round(n / 1024)) + " KB" }
     function buildText(b) {
@@ -246,7 +253,7 @@ SettingsPage {
 
         SettingsRow {
             label: "更新元を確認"
-            description: updater.serverUrl + " ・ " + updater.netStatus
+            description: updater.netStatus
             ActionButton {
                 text: "確認"
                 opacity: page.busy ? 0.4 : 1
@@ -259,8 +266,88 @@ SettingsPage {
             source: "ネット"
             onInstall: updater.installNetwork()
         }
+        SettingsRow {
+            label: "新しい版をお知らせ"
+            description: "起動したあとと 6 時間ごとに確かめて、新しい版があれば通知します(入れるのは「更新する」を押したときだけ)"
+            SettingsSwitch {
+                checked: updater.autoCheck
+                onToggled: (v) => updater.autoCheck = v
+            }
+        }
+    }
+
+    // ---- 更新元(更新サーバーのアドレスと合言葉) ----
+    SettingsSection {
+        title: "更新サーバー"
+        icon: "dns"
+
         SettingsNote {
-            text: "開発 PC で scripts/update-server.sh を動かし、車と同じ Wi-Fi(設定 > ネットワーク)か、有線 LAN・USB テザリングでつないでください"
+            visible: updater.envUrl !== ""
+            text: "環境変数 OPENCRUISE_UPDATE_URL の " + updater.envUrl + " だけを使います(下のアドレスは使いません)"
+            color: Theme.warn
+        }
+        SettingsRow {
+            label: "家の中のアドレス"
+            description: lanField.problem !== "" ? lanField.problem : "先にこちらを試します。例: 192.168.1.10:8765(消すと、はじめのアドレスに戻ります)"
+            stacked: true
+            WSTextField {
+                id: lanField
+                property string problem: ""
+                width: 620 * Theme.uiScale
+                maxLength: 200
+                inputMethodHints: Qt.ImhUrlCharactersOnly | Qt.ImhNoAutoUppercase
+                text: updater.lanUrl
+                onActiveFocusChanged: if (activeFocus) page.reveal(lanField)
+                onChanging: problem = ""
+                onEdited: (t) => { problem = updater.setLanUrl(t); if (problem === "" && !activeFocus) text = Qt.binding(() => updater.lanUrl) }
+            }
+        }
+        SettingsRow {
+            label: "外からのアドレス"
+            description: outsideField.problem !== "" ? outsideField.problem : "家の中のアドレスに届かないときに使います(https だけ)。例: update.example.com"
+            stacked: true
+            WSTextField {
+                id: outsideField
+                property string problem: ""
+                width: 620 * Theme.uiScale
+                maxLength: 200
+                inputMethodHints: Qt.ImhUrlCharactersOnly | Qt.ImhNoAutoUppercase
+                placeholder: "使わない"
+                text: updater.outsideUrl
+                onActiveFocusChanged: if (activeFocus) page.reveal(outsideField)
+                onChanging: problem = ""
+                onEdited: (t) => { problem = updater.setOutsideUrl(t); if (problem === "" && !activeFocus) text = Qt.binding(() => updater.outsideUrl) }
+            }
+        }
+        SettingsRow {
+            label: "この車の合言葉"
+            description: keyField.problem !== "" ? keyField.problem
+                         : updater.hasKey ? "登録済みです。外からの更新に使います" : "外から更新するときに要ります。更新サーバーの管理画面で車を登録すると出ます(「-」は省けます)"
+            stacked: true
+            Row {
+                spacing: 12 * Theme.uiScale
+                WSTextField {
+                    id: keyField
+                    property string problem: ""
+                    width: 460 * Theme.uiScale
+                    maxLength: 24
+                    inputMethodHints: Qt.ImhNoPredictiveText | Qt.ImhSensitiveData
+                    placeholder: updater.hasKey ? "登録済み(変えるときだけ入れる)" : "XXXX-XXXX-XXXX-XXXX"
+                    onActiveFocusChanged: if (activeFocus) page.reveal(keyField)
+                    onChanging: problem = ""
+                    // 入れ終わったら欄を空に戻す(合言葉を画面に出したままにしない)
+                    onEdited: (t) => {
+                        if (t.trim() === "") { problem = ""; return }
+                        problem = updater.setCarKey(t)
+                        if (problem === "") clear()
+                    }
+                }
+                ActionButton {
+                    visible: updater.hasKey
+                    text: "消す"
+                    onClicked: updater.setCarKey("")
+                }
+            }
         }
     }
 

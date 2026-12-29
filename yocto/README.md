@@ -63,13 +63,18 @@ OS を書き込み直さずに、OpenCruise アプリだけを入れ替えられ
 1. ビルド PC で `scripts/build-os.sh --app-update` → `<作業フォルダ>/updates/opencruise-app-<ビルド番号>.ocapp`
 2. 車へ渡す
    - USB: USB メモリの直下か `opencruise-update/` にコピーして挿す(読み取り専用で自動マウントされ、設定画面に出る)
-   - ネット: `scripts/update-server.sh <作業フォルダ>/updates` を動かし、車から「確認」。車は `http://opencruise-dev.local:8765` を探すので、
-     この PC のホスト名を `opencruise-dev` にする(仮想マシンの中なら、ポート 8765 を外へ転送し、外側の PC のホスト名を opencruise-dev にする)。
-     車は Wi-Fi(設定 > ネットワーク)・有線 LAN・USB テザリングでつなぐ
+   - ネット(更新サーバー): 家の Windows Server などに [server/update-server](../server/update-server/README.md) を入れる。
+     `bash scripts/publish-update.sh --setup` で送り先を決めておくと、ビルドのあとに自動で送る。管理画面で「公開する」を押すと車に出る。外からの更新もできる
+   - ネット(手軽に): `scripts/update-server.sh <作業フォルダ>/updates` を動かし、車から「確認」。車のはじめの設定は `http://opencruise-dev.local:8765` なので、
+     この PC のホスト名を `opencruise-dev` にするか、車の「更新サーバー」の設定でアドレスを変える(仮想マシンの中なら、ポート 8765 を外へ転送する)
+   - 車は Wi-Fi(設定 > ネットワーク)・有線 LAN・USB テザリングでつなぐ
 3. 「更新する」→「今すぐ再起動」。新しい版は `/home/opencruise/app/versions/` に入り、`opencruise-launch` が起動する
    - 新しい版が 3 回続けて起動できなければ、前の版(無ければ OS に入っている版)へ自動で戻る
    - 設定画面の「前の版に戻す」で手でも戻せる
-- `.ocapp` は tar(`manifest.json` + `payload.tar.gz`)。入れる前に sha256 で壊れていないかを確かめる(署名は無い)
+- `.ocapp` は tar(`manifest.json` + `manifest.sig` + `payload.tar.gz`)。入れる前に署名と sha256 を確かめ、署名が無い・合わないものは入れない(USB でも)
+- 署名の鍵は `build-os.sh` が `<作業フォルダ>/app-keys/` に初回だけ自動で作り、確かめる側の鍵をアプリに入れる。
+  **`app-update.key.pem` を無くすと、それまでの車がアプリの更新を受け付けなくなる**(OS の更新か書き込み直しが要る)。ほかの PC でビルドするときは、フォルダごと写す。
+  署名に対応する前の版のアプリは確かめないので、最初の 1 回は今までどおり入る
 - 更新できるのはアプリ(実行ファイル・フォント・効果音)だけ。OS・ライブラリ・udev や polkit の設定を変えたときは、下の「OS の更新」を使う
 - OS を更新して、OS に入っているアプリのほうが新しくなったときは、`opencruise-launch` が OS のアプリを起動する(ビルド番号で比べる)
 
@@ -79,7 +84,7 @@ OS 全体(カーネル・ライブラリ・設定・アプリ)を、書き込み
 ディスクには OS の面が 2 つ(A / B)あり、動いていない方の面に新しい OS を書いてから、再起動で切り替えます。RAUC を使います。
 
 1. ビルド PC で `scripts/build-os.sh --os-update` → `<作業フォルダ>/updates/opencruise-os-<ビルド番号>.raucb`(+ 変更内容のメモ `.json`)
-2. 車へ渡す(アプリの更新と同じ。USB メモリの直下か `opencruise-update/`、または `scripts/update-server.sh`)
+2. 車へ渡す(アプリの更新と同じ。USB メモリの直下か `opencruise-update/`、更新サーバー、または `scripts/update-server.sh`)
 3. 「更新する」→ 書き込み(数分。その間もそのまま使える)→「本体を今すぐ再起動」
    - アプリが 30 秒動いたら、その面に「起動できた」印を付ける(`rauc status mark-good`)
    - 印が付かないまま 3 回起動すると、GRUB が前の面(前の OS)で起動する

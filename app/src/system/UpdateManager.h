@@ -22,7 +22,18 @@
  * 探す場所:
  *   USB  /run/opencruise-usb/<デバイス>/(opencruise-usb-mount がつなぐ)の直下と opencruise-update/
  *        (アプリは *.ocapp、OS は opencruise-os-*.raucb。隣の同じ名前の .json に変更内容のメモがあれば読む)
- *   ネット kServerUrl/index.json(開発 PC の scripts/update-server.sh。"app" と "os")。環境変数 OPENCRUISE_UPDATE_URL で変えられる
+ *   ネット <更新元>/index.json("app" と "os")。更新元は、更新サーバー(server/update-server。Windows)か、開発 PC の
+ *        scripts/update-server.sh。設定の「家の中」のアドレスを先に試し、届かなければ「外から」(https)のアドレスを試す。
+ *        外からのときだけ、車ごとの合言葉をヘッダー X-OpenCruise-Key で送る(平文の http では送らない)。
+ *        環境変数 OPENCRUISE_UPDATE_URL があれば、それだけを使う
+ *   自動の確認(設定でオフにできる): 起動の 45 秒後と、その後 6 時間ごと(届かなければ 5 分ごと)に確かめて、
+ *        新しい版があれば通知を出す(同じ版は起動ごとに 1 回)。入れるのは、設定画面で押したときだけ
+ *
+ * ダウンロード: 途中で切れたら、続きから取り直す(更新元を交互に変えながら)。あきらめたとき・電源が切れたときも、
+ *   途中までのファイルを残し、次に同じものを取るときに続きから始める。sha256 は全部そろってから確かめる。
+ *
+ * 署名(.ocapp。UpdateSignature): 動いている版に app-update.pub.pem が入っていれば、署名が無い・合わない更新ファイルは
+ *   入れない(ネットも USB も)。鍵が入っていない版(開発 PC・署名に対応する前の版)では確かめない。
  * 置き場所は環境変数 OPENCRUISE_APP_DIR / OPENCRUISE_USB_DIR で変えられる(開発 PC での確認用)。
  */
 #pragma once
@@ -46,14 +57,23 @@ class QFile;
 class QProcess;
 
 class QNetworkReply;
+class QNetworkRequest;
 class QThread;
 
 namespace opencruise {
 
 class UpdateManager : public QObject {
     Q_OBJECT
-    /// ネット経由の更新元(アプリの定数。環境変数 OPENCRUISE_UPDATE_URL があればそちら)
-    Q_PROPERTY(QString serverUrl READ serverUrl CONSTANT)
+    /// 環境変数 OPENCRUISE_UPDATE_URL の更新元(無ければ空。あれば下の 2 つのアドレスは使わない)
+    Q_PROPERTY(QString envUrl READ envUrl CONSTANT)
+    /// 家の中(LAN)の更新元のアドレス。setLanUrl で変える(空にすると既定 kServerUrl)
+    Q_PROPERTY(QString lanUrl READ lanUrl NOTIFY sourceChanged)
+    /// 外からの更新元のアドレス(https だけ。空なら外からは使わない)
+    Q_PROPERTY(QString outsideUrl READ outsideUrl NOTIFY sourceChanged)
+    /// 外からの更新に使う、この車の合言葉が入っているか(中身は出さない)
+    Q_PROPERTY(bool hasKey READ hasKey NOTIFY sourceChanged)
+    /// 新しい版があるかを自動で確かめて知らせるか
+    Q_PROPERTY(bool autoCheck READ autoCheck WRITE setAutoCheck NOTIFY sourceChanged)
     /// 今動いているアプリのビルド番号(YYYYMMDDhhmmss。分からなければ "dev")
     Q_PROPERTY(QString currentBuild READ currentBuild CONSTANT)
     /// OS に入っている版のビルド番号(/usr/share/opencruise/build-id)
@@ -100,13 +120,18 @@ class UpdateManager : public QObject {
     Q_PROPERTY(QVariantMap netOsUpdate READ netOsUpdate NOTIFY netUpdateChanged)
 
 public:
-    /// 既定の更新元(開発 PC の scripts/update-server.sh)
+    /// 家の中の更新元の既定(開発 PC の scripts/update-server.sh と同じ)
     static constexpr const char *kServerUrl = "http://opencruise-dev.local:8765";
 
     explicit UpdateManager(QObject *parent = nullptr);
     ~UpdateManager() override;
 
-    QString serverUrl() const { return serverUrl_; }
+    QString envUrl() const { return envUrl_; }
+    QString lanUrl() const { return lanUrl_; }
+    QString outsideUrl() const { return outsideUrl_; }
+    bool hasKey() const { return !carKey_.isEmpty(); }
+    bool autoCheck() const { return autoCheck_; }
+    void setAutoCheck(bool on);
     QString currentBuild() const { return currentBuild_; }
     QString builtinBuild() const { return builtinBuild_; }
     bool runningUpdate() const { return runningUpdate_; }
@@ -133,6 +158,11 @@ public:
 
     /// USB メモリの中を探し直す(挿した・抜いたときは自動で探す)
     Q_INVOKABLE void scanUsb();
+    /// 更新元のアドレスを変える(http:// ・ https:// は省ける)。戻り値は、使えないときの理由(使えれば空)
+    Q_INVOKABLE QString setLanUrl(const QString &url);
+    Q_INVOKABLE QString setOutsideUrl(const QString &url);
+    /// この車の合言葉を入れる(「-」や小文字はそのままでよい。空なら消す)。戻り値は、使えないときの理由(使えれば空)
+    Q_INVOKABLE QString setCarKey(const QString &key);
     /// ネットの更新元に新しい版があるか確かめる
     Q_INVOKABLE void checkNetwork();
     /// 更新ファイルを入れる(USB の path)
@@ -159,8 +189,27 @@ signals:
     void progressChanged();
     void usbUpdatesChanged();
     void netUpdateChanged();
+    void sourceChanged();
 
 private:
+    /// 更新元 1 つ
+    struct Source {
+        QString url;
+        QString name;           // 表示用(「家の中」など)
+        bool outside = false;   // 外から(合言葉が要る)
+    };
+    QList<Source> sources() const;
+    QNetworkRequest requestFor(const Source &source, const QString &file) const;
+    void startCheck(bool automatic);
+    void checkSource(const QList<Source> &list, int index, bool automatic, const QString &problems);
+    void finishCheck(bool reached);
+    void applyIndex(const QByteArray &json, const Source &source);
+    void notifyFound(bool automatic);
+    void requestDownload();
+    void downloadFinished();
+    void retryDownload(const QString &reason);
+    void closeDownload(bool removeFile);
+    void verifyDownload();
     void setState(const QString &state, const QString &message = QString());
     void setProgress(double p);
     void fail(const QString &message);
@@ -183,9 +232,18 @@ private:
     QString switchVersion(const QString &build, const QString &newDir);
     void cleanupVersions();
     void markGood();
-    void finishDownload();
 
-    QString serverUrl_;
+    QString envUrl_;
+    QString lanUrl_;
+    QString outsideUrl_;
+    QString carKey_;
+    bool autoCheck_ = true;
+    QTimer autoTimer_;
+    QPointer<QNetworkReply> check_;   // index.json の確認中の通信(ダウンロードの reply_ とは別)
+    int checkSerial_ = 0;             // 確認をやり直したときに、前の確認の続きを捨てる
+    QString publicKeyPath_;           // 更新ファイルの署名を確かめる鍵(動いている版の share/opencruise/app-update.pub.pem)
+    QString notifiedApp_;             // もう知らせた版(同じ版を何度も知らせない)
+    QString notifiedOs_;
     QString appDir_;
     QString usbDir_;
     QString currentBuild_ = QStringLiteral("dev");
@@ -223,6 +281,14 @@ private:
     QPointer<QNetworkReply> reply_;
     QFile *download_ = nullptr;
     QString downloadPath_;
+    int foundAt_ = 0;           // 最後の確認で届いた更新元(sources() の何番目か)
+    QString downloadFile_;      // 更新元でのファイル名
+    qint64 downloadSize_ = 0;   // 全体の大きさ(index.json の size。分からなければ 0)
+    qint64 downloadHave_ = 0;   // 今の通信を始めたときに、もう持っていた分
+    int downloadTries_ = 0;     // 1 バイトも進まずに失敗した回数(進んだら 0 に戻す)
+    int downloadSource_ = 0;    // sources() の何番目から取るか
+    bool downloadRestarted_ = false;   // 続きから取って壊れていたので、最初から取り直したか
+    bool diskError_ = false;
     QByteArray expectSha_;
     bool cancelled_ = false;
     int serial_ = 0;   // cancel() で、途中の処理の続きを捨てる

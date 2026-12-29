@@ -42,6 +42,9 @@
 #   installer/          対象の PC に入れるためのフォルダ(--build / --installer が作る。古いものは消してよい)
 #   rauc-keys/          OS の更新ファイルに署名する鍵と証明書(初回に自動で作る。消すと、それまでに書き込んだ車へは
 #                       OS の更新を入れられなくなる(書き込み直しが要る)。ほかの PC でビルドするときはこのフォルダごと写す)
+#   app-keys/           アプリの更新ファイル(.ocapp)に署名する鍵(初回に自動で作る。消すと、今までの車がアプリの更新を受け付けなくなる
+#                       (OS の更新か書き込み直しで直る)。ほかの PC でビルドするときはこのフォルダごと写す)
+#   publish.conf        更新サーバーの送り先(scripts/publish-update.sh --setup が作る。あれば --app-update / --os-update のあとに自動で送る)
 #   build/conf/         bblayers.conf(このスクリプトが作る)/ auto.conf(答えから作る。毎回作り直す)/
 #                       local.conf(Yocto のひな形のまま。自分で足したい設定はここへ。auto.conf より後に読まれて優先される)
 #   build/tmp/deploy/images/<機種>/   できあがったイメージ
@@ -102,6 +105,7 @@ WORKDIR="${WORKDIR%/}"
 SOURCES="$WORKDIR/sources"; BUILD="$WORKDIR/build"; LOGS="$WORKDIR/logs"
 CONF="$WORKDIR/opencruise-os.conf"; LOCK="$WORKDIR/layers.lock"
 RAUC_KEYS="$WORKDIR/rauc-keys"
+APP_KEYS="$WORKDIR/app-keys"
 CORE="$SOURCES/openembedded-core"
 
 # ============================================================================ 表示・ログ
@@ -539,6 +543,7 @@ write_auto() {
             echo 'IMAGE_INSTALL:append = " intel-media-driver"'
 
         fi
+        app_key_conf
         if [ "$SRC_MODE" = local ]; then
             echo '# アプリのソースは、このリポジトリのフォルダをそのまま使う(手元の修正がすぐ入る)'
             echo 'INHERIT += "externalsrc"'
@@ -577,12 +582,53 @@ do_config() {
     fi
     in_env true || { ng "build フォルダを作れませんでした(oe-init-build-env)"; return 1; }
     if [ "$MACHINE" = intel-corei7-64 ]; then ensure_rauc_keys || return 1; fi
+    ensure_app_keys || return 1
     write_bblayers; write_auto
     ok "設定を書きました: $BUILD/conf/(bblayers.conf・auto.conf。local.conf はひな形のまま)"
     if in_env bitbake-layers show-layers > "$LOGS/layers.log" 2>&1; then ok "レイヤーの構成を確認しました"
     else ng "レイヤーの構成でエラーです: $LOGS/layers.log"; grep -E 'ERROR|error' "$LOGS/layers.log" | head -n 8 | sed 's/^/      /'; return 1; fi
 }
 
+# アプリの更新ファイル(.ocapp)に署名する鍵を、作業フォルダの app-keys/ に 1 回だけ作る(ECDSA P-256)。
+#   app-update.key.pem  署名する鍵(ビルドする PC だけに置く。サーバーや車には渡さない)
+#   app-update.pub.pem  確かめる鍵(opencruise のレシピが車のアプリに入れる。更新サーバーにも渡す)
+ensure_app_keys() {
+    if [ -f "$APP_KEYS/app-update.key.pem" ] && [ -f "$APP_KEYS/app-update.pub.pem" ]; then
+        ok "アプリの更新ファイルの署名の鍵: $APP_KEYS"
+        return 0
+    fi
+    command -v openssl >/dev/null 2>&1 || { ng "openssl がありません(sudo apt install openssl)。アプリの更新ファイルの署名の鍵を作れません"; return 1; }
+    mkdir -p "$APP_KEYS" && chmod 700 "$APP_KEYS" || { ng "$APP_KEYS を作れません"; return 1; }
+    if ( cd "$APP_KEYS" && umask 077 \
+         && { [ -f app-update.key.pem ] || openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out app-update.key.pem; } \
+         && openssl pkey -in app-update.key.pem -pubout -out app-update.pub.pem && chmod 644 app-update.pub.pem ) >> "${SESSION_LOG:-/dev/null}" 2>&1; then
+        ok "アプリの更新ファイルに署名する鍵を作りました: $APP_KEYS(消さないでください。消すと、今までの車がアプリの更新を受け付けなくなります)"
+    else
+        ng "アプリの更新ファイルの署名の鍵を作れませんでした(openssl)。ログ: ${SESSION_LOG:-なし}"
+        return 1
+    fi
+}
+app_key_conf() {   # auto.conf に書く分
+    echo '# 車のアプリが更新ファイル(.ocapp)の署名を確かめる鍵(opencruise のレシピが入れる)'
+    echo "OPENCRUISE_APP_PUBKEY = \"$APP_KEYS/app-update.pub.pem\""
+}
+# 前の版のスクリプトで作った auto.conf には、上の行が無いので足す(設定を作り直さなくても、署名つきの更新ファイルを作れるように)
+ensure_app_key_conf() {
+    ensure_app_keys || return 1
+    grep -q '^OPENCRUISE_APP_PUBKEY = ' "$BUILD/conf/auto.conf" || app_key_conf >> "$BUILD/conf/auto.conf"
+}
+# 更新サーバーの送り先が決めてあれば送る(送れなくても、ビルドは成功のまま)
+publish_update() {
+    [ "${OPENCRUISE_NO_PUBLISH:-0}" = 1 ] && return 0
+    if ! bash "$HERE/publish-update.sh" --workdir "$WORKDIR" --enabled; then
+        info "更新サーバーへ自動で送るには: bash scripts/publish-update.sh --setup"
+        return 0
+    fi
+    step "更新サーバーへ送る"
+    bash "$HERE/publish-update.sh" --workdir "$WORKDIR" "$1" \
+        || ng "送れませんでした(ビルドはできています)。あとで: bash scripts/publish-update.sh $1"
+    return 0
+}
 # OS の更新ファイル(RAUC のバンドル)に署名する鍵と証明書を、作業フォルダの rauc-keys/ に 1 回だけ作る。
 #   opencruise-ca.cert.pem  車に入れる証明書(これで署名を確かめる。rauc-conf が OS に入れる)
 #   ca.key.pem              上の証明書の鍵(署名用の証明書を作り直すときだけ使う)
@@ -770,6 +816,7 @@ do_app_update() {
     step "アプリの更新ファイル"
     [ -f "$BUILD/conf/auto.conf" ] || { ng "設定がありません。先にウィザードを実行してください"; return 1; }
     apparmor_ready || { ng "ユーザー名前空間が使えないままです(AppArmor)"; return 1; }
+    ensure_app_key_conf || return 1
     local log rc img
     app_source_banner
     log="$LOGS/app-update-$(date +%Y%m%d-%H%M%S).log"
@@ -779,9 +826,15 @@ do_app_update() {
     img="$(in_env bitbake-getvar -r opencruise --value -q D 2>/dev/null | tail -n 1)"
     [ -x "$img/usr/bin/opencruise" ] || { ng "ビルドしたアプリが見つかりません($img)"; return 1; }
     app_source_built "$img"
+    # 確かめる鍵が入っていないアプリを配ると、その次から署名を確かめられなくなる
+    if ! cmp -s "$img/usr/share/opencruise/app-update.pub.pem" "$APP_KEYS/app-update.pub.pem"; then
+        ng "ビルドしたアプリに、署名を確かめる鍵が入っていません($APP_KEYS/app-update.pub.pem)"
+        return 1
+    fi
     mkdir -p "$WORKDIR/updates"
-    bash "$HERE/make-app-update.sh" "$img" "$WORKDIR/updates" || { ng "更新ファイルを作れませんでした"; return 1; }
+    OPENCRUISE_APP_SIGNING_KEY="$APP_KEYS/app-update.key.pem" bash "$HERE/make-app-update.sh" "$img" "$WORKDIR/updates" || { ng "更新ファイルを作れませんでした"; return 1; }
     ok "更新ファイル: $WORKDIR/updates/(USB メモリの直下か opencruise-update/ にコピー、または scripts/update-server.sh $WORKDIR/updates)"
+    publish_update "$(ls "$WORKDIR"/updates/opencruise-app-*.ocapp | sort | tail -n 1)"
 }
 
 # ============================================================================ OS の更新ファイル
@@ -794,6 +847,7 @@ do_os_update() {
     [ "$TARGET" = opencruise-image ] || { ng "OS の更新ファイルは opencruise-image のときだけ作れます(今: $TARGET)"; return 1; }
     grep -q '^OPENCRUISE_AB = "1"' "$BUILD/conf/auto.conf" || { ng "設定が古い版です。先に --build で設定を作り直してください"; return 1; }
     apparmor_ready || { ng "ユーザー名前空間が使えないままです(AppArmor)"; return 1; }
+    ensure_app_key_conf || return 1
     local log rc dep idf build bundle out img notes
     app_source_banner
     log="$LOGS/os-update-$(date +%Y%m%d-%H%M%S).log"
@@ -827,6 +881,7 @@ PY
     bash "$HERE/update-server.sh" --index-only "$out" || { ng "index.json を作れませんでした"; return 1; }
     info "車へは: USB メモリの直下か opencruise-update/ にコピー、または scripts/update-server.sh $out(設定 > システム > アップデート > OS)"
     info "注意: この版より前のスクリプトで書き込んだ車は、ディスクの形(A/B)が違うので、一度 --flash で書き込み直してください"
+    publish_update "$out/opencruise-os-$build.raucb"
 }
 
 # ============================================================================ 公開用ファイルのまとめ
