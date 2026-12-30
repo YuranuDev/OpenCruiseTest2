@@ -3,11 +3,11 @@
 // (データ元・単位・換算・設定できる範囲・既定の見出し)は WidgetRegistry.gaugeSpecs にまとめてある。
 // 設定値(最小・最大)は基本単位(bar / rpm / km/h / ℃ / % / V)で保存し、表示と編集のときだけ選んだ単位に換算する。
 //  - 表示方式: アナログ+デジタル / アナログ / デジタル
-//  - メーターの種類: クラシック(細い外周+目盛り+警告帯) / シンプル(細い進捗リング) /
+//  - メーターの種類: クラシック(既定。実車のような文字盤+目盛り+警告帯+針。文字盤は黒かパネルの色) / シンプル(細い進捗リング) /
 //    マーカー(針の代わりに外周を三角の印が動く。中央に大きな数値) / レトロ(クリーム色の文字盤に黒い目盛りと赤い針) /
 //    ネオン(暗い文字盤に光る細い線) / リング(針なし。太めのリングと中央の大きな数値)。
 //    以前の「スポーツ」「バンド」はマーカーとして扱う
-//    どの種類も、数字の内側に細い円を引き、数値は太字の斜体で表示する
+//    クラシックとリングのほかは、数字の内側に細い円を引く。数値はどの種類も太字の斜体で表示する
 //  - 最小値・最大値・単位・開始/終了角度・数値の配置・針の出っ張り・中心円の大きさと色・針の色
 //  - アイコン表示・警告・注意の表示(config.showAlerts)
 //  - 2×2 などの小さいサイズ(短辺 2 マス以下)は小型表示(compact)。名前と数値を少し大きめにする
@@ -64,9 +64,17 @@ WidgetBase {
     // レトロは明るい文字盤なので、文字盤の上の文字・目盛りは濃い色にする
     readonly property bool lightFace: dialStyle === "retro"
     readonly property color faceColor: Theme.night ? "#e6dcc4" : "#f3ead6"
-    readonly property color dialFg: lightFace ? "#1f1c17" : Theme.textPrimary
-    readonly property color dialFgDim: lightFace ? "#6d6352" : Theme.textSecondary
-    readonly property color dialLine: lightFace ? "#b7aa90" : Theme.panelBorder
+    // 黒い文字盤(実車のメーターのように、昼の配色でも黒地に白い目盛り)。クラシックの既定。config.dialFace が "panel" なら
+    // 文字盤は塗らず、パネルの色のまま(昼は白、夜は黒)
+    readonly property bool blackFace: dialStyle === "classic" && style !== "digital" && config.dialFace !== "panel"
+    // 文字盤の上の警告・注意・アクセントの色。黒い文字盤では、昼の配色の濃い色だと沈むので、夜の配色と同じ明るい色にする
+    readonly property color dialError: blackFace ? "#ff5c5c" : Theme.error
+    readonly property color dialWarn: blackFace ? "#ffb74d" : Theme.warn
+    readonly property color dialAccent: blackFace ? Theme.mix(Theme.accent, "#ffffff", 0.3 * (1 - Theme.nightLevel)) : Theme.accent
+    readonly property color dialAlert: warning ? dialError : dialWarn
+    readonly property color dialFg: lightFace ? "#1f1c17" : blackFace ? "#f4f5f7" : Theme.textPrimary
+    readonly property color dialFgDim: lightFace ? "#6d6352" : blackFace ? "#a9afb9" : Theme.textSecondary
+    readonly property color dialLine: lightFace ? "#b7aa90" : blackFace ? "#4a4f58" : Theme.panelBorder
     readonly property real minV: toShown(config.min)
     readonly property real maxV: Math.max(toShown(config.max), minV + 0.1)
     // 警告・注意は AlertRules(設定 > 警告・注意)のルールが決める。このメーターは、同じ計測値のルールの範囲(目盛りの帯)と
@@ -82,7 +90,7 @@ WidgetBase {
     readonly property real endAngle: Math.max(90, Math.min(180, config.endAngle === undefined ? 135 : Number(config.endAngle)))
     readonly property real sweepAngle: endAngle - startAngle
     readonly property bool autoLabelPosition: config.autoLabelPosition !== false
-    readonly property bool needleTail: config.needleTail !== false
+    readonly property bool needleTail: config.needleTail === true
     // 針の反対側の出っ張り: 長さ(半径に対する %)、先の幅(針の根元の幅に対する %)、色("same" か未設定なら針と同じ)
     readonly property real tailLength: Math.max(5, Math.min(60, Number(config.tailLength) || 22)) / 100
     readonly property real tailWidth: Math.max(20, Math.min(200, Number(config.tailWidth) || 64)) / 100
@@ -93,12 +101,13 @@ WidgetBase {
     }
     readonly property bool tailOwnColor: themedValue("tailColor") !== undefined && themedValue("tailColor") !== "same"
     readonly property color tailColor: configuredColor("tailColor", needleColor)
-    readonly property real hubSize: Math.max(0.08, Math.min(0.5, (config.hubSize || 16) / 100))   // 直径 / 半径
+    readonly property real hubSize: Math.max(0.08, Math.min(0.5, (config.hubSize || 34) / 100))   // 直径 / 半径
     // 針の色。針の無いマーカーは三角の印、リングは帯(警告・注意の範囲以外)にこの色を使う
-    readonly property color needleColor: configuredColor("needleColor", Theme.accent)
+    // "auto"(既定)なら、針は実車と同じ赤、針の無い種類(マーカー・リング)はテーマの色(赤い印・帯は警告に見えるため)
+    readonly property color needleColor: configuredColor("needleColor", needleless ? Theme.accent : "#f44336")
     // マーカーの 0 から印までの線の色(警告・注意の範囲以外)
     readonly property color markerLineColor: configuredColor("lineColor", Theme.accent)
-    readonly property color hubColor: configuredColor("hubColor", Theme.panel)
+    readonly property color hubColor: configuredColor("hubColor", "#3a3d44")
     // 色に「パネル」を選んだ部品(針・出っ張り・マーカーの印と線・リングの帯)は、背景に溶けないよう縁取りする
     // (中心円はもともと縁取りがある)。出っ張りの縁は、中心円の縁と同じ暗い色(dialLine)
     readonly property bool needleOutline: themedValue("needleColor") === "panel"
@@ -304,7 +313,7 @@ WidgetBase {
     function inZone(v) { return inZones(warnZones, v) }
     function inCaution(v) { return !inZone(v) && inZones(cautionZones, v) }
     // 値 v の位置の色(警告ゾーン = 赤 / 注意ゾーン = 黄 / それ以外 = fallback)
-    function zoneColorAt(v, fallback) { return inZone(v) ? Theme.error : (inCaution(v) ? Theme.warn : fallback) }
+    function zoneColorAt(v, fallback) { return inZone(v) ? dialError : (inCaution(v) ? dialWarn : fallback) }
     // 色の切れ目(区間の端)
     readonly property var zoneEdges: {
         const e = []
@@ -340,7 +349,7 @@ WidgetBase {
     readonly property color valueColor: beeping ? (Theme.nightLevel > 0.5 ? "#ffffff" : Theme.textPrimary)
                                                 : (alerting ? alertColor : Theme.textPrimary)
     // 文字盤の上の数値の色(レトロは明るい文字盤なので、点滅中も警告色)
-    readonly property color dialValueColor: lightFace ? (alerting ? alertColor : dialFg) : valueColor
+    readonly property color dialValueColor: lightFace || blackFace ? (alerting ? dialAlert : dialFg) : valueColor
 
     // ---------------------------------------------------------------- ピーク(最大・最小)
     readonly property string peakMode: config.peakMode === "min" || config.peakMode === "off" ? config.peakMode : "max"
@@ -590,7 +599,7 @@ WidgetBase {
                 add(root.endAngle, 1)
                 for (let d = -180; d <= 180; d += 90) {
                     // レトロは丸い文字盤を描くので、弧の範囲に関係なく円がまるごと収まるようにする
-                    if (root.dialStyle === "retro" || (d >= root.startAngle && d <= root.endAngle)) add(d, 1)
+                    if (root.dialStyle === "retro" || root.blackFace || (d >= root.startAngle && d <= root.endAngle)) add(d, 1)
                 }
                 const hr = root.hubSize / 2
                 xs.push(-hr, hr); ys.push(-hr, hr)
@@ -627,21 +636,21 @@ WidgetBase {
             // リング: 太めのリング(0.84〜0.96)。目盛りは描かず、両端の値だけ内側に出す
             readonly property var dims: root.dialStyle === "retro"
                 ? { trackR: 0.93, trackW: 0.02, majorIn: 0.76, minorIn: 0.82, tickOut: 0.88, labelR: 0.645,
-                    majorW: 0.028, minorW: 0.012, sub: 5, labelPx: 0.13, needleTip: 0.86, ringR: 0.5 }
+                    majorW: 0.028, minorW: 0.012, sub: 5, labelPx: 0.13, needleTip: 0.86, ringR: 0.5, zoneR: 0.905 }
                 : root.dialStyle === "neon"
                 ? { trackR: 0.93, trackW: 0.022, majorIn: 0.83, minorIn: 0.85, tickOut: 0.87, labelR: 0.7,
-                    majorW: 0.018, minorW: 0.008, sub: 2, labelPx: 0.12, needleTip: 0.86, ringR: 0.5 }
+                    majorW: 0.018, minorW: 0.008, sub: 2, labelPx: 0.12, needleTip: 0.86, ringR: 0.5, zoneR: 0.905 }
                 : root.dialStyle === "ring"
                 ? { trackR: 0.9, trackW: 0.12, majorIn: 0.9, minorIn: 0.9, tickOut: 0.9, labelR: 0.72,
-                    majorW: 0, minorW: 0, sub: 1, labelPx: 0.12, needleTip: 0.86, ringR: 0.5 }
+                    majorW: 0, minorW: 0, sub: 1, labelPx: 0.12, needleTip: 0.86, ringR: 0.5, zoneR: 0.905 }
                 : root.dialStyle === "marker"
                 ? { trackR: 0.93, trackW: 0.02, majorIn: 0.74, minorIn: 0.79, tickOut: 0.84, labelR: 0.625,
-                    majorW: 0.026, minorW: 0.011, sub: 5, labelPx: 0.12, needleTip: 0.86, ringR: 0.5 }
+                    majorW: 0.026, minorW: 0.011, sub: 5, labelPx: 0.12, needleTip: 0.86, ringR: 0.5, zoneR: 0.905 }
                 : (root.dialStyle === "minimal"
                    ? { trackR: 0.95, trackW: 0.03, majorIn: 0.83, minorIn: 0.86, tickOut: 0.89, labelR: 0.685,
-                       majorW: 0.02, minorW: 0.01, sub: 2, labelPx: 0.13, needleTip: 0.86, ringR: 0.5 }
-                   : { trackR: 0.96, trackW: 0.025, majorIn: 0.77, minorIn: 0.82, tickOut: 0.87, labelR: 0.655,
-                       majorW: 0.026, minorW: 0.011, sub: 5, labelPx: 0.125, needleTip: 0.88, ringR: 0.5 })
+                       majorW: 0.02, minorW: 0.01, sub: 2, labelPx: 0.13, needleTip: 0.86, ringR: 0.5, zoneR: 0.905 }
+                   : { trackR: 0.985, trackW: 0.012, majorIn: 0.8, minorIn: 0.865, tickOut: 0.925, labelR: 0.66,
+                       majorW: 0.03, minorW: 0.012, sub: 5, labelPx: 0.14, needleTip: 0.885, ringR: 0, zoneR: 0.952 })
 
             // 角度(度、0° が真上)→ Canvas の角度(ラジアン、0 が右)
             function rad(deg) { return (deg - 90) * Math.PI / 180 }
@@ -663,7 +672,7 @@ WidgetBase {
                                                root.endAngle, root.compact, Theme.panel, Theme.panelBorder, Theme.textSecondary,
                                                Theme.textPrimary, Theme.error, Theme.accent, Theme.numberFontFamily, root.faceColor,
                                                root.splitScale, root.zeroAngle, root.negStepShown, root.posStepShown,
-                                               root.negSub, root.posSub, root.majorStepShown, root.minorSub,
+                                               root.negSub, root.posSub, root.majorStepShown, root.minorSub, root.blackFace,
                                                root.negFont, root.negFontEnd,
                                                root.posFont, root.posFontEnd,
                                                Theme.warn].join("|")
@@ -709,6 +718,22 @@ WidgetBase {
                             ctx.arc(cx, cy, R * 0.99, 0, Math.PI * 2)
                             ctx.stroke()
                         }
+                        if (root.blackFace) {
+                            // 黒い文字盤(中央がわずかに明るい)と、金属の縁
+                            const g = ctx.createRadialGradient(cx, cy, 0, cx, cy, R)
+                            g.addColorStop(0, "#26292f")
+                            g.addColorStop(0.75, "#17191d")
+                            g.addColorStop(1, "#0e0f12")
+                            ctx.fillStyle = g
+                            ctx.beginPath()
+                            ctx.arc(cx, cy, R * 0.99, 0, Math.PI * 2)
+                            ctx.fill()
+                            ctx.lineWidth = R * 0.03
+                            ctx.strokeStyle = "#7d838d"
+                            ctx.beginPath()
+                            ctx.arc(cx, cy, R * 0.985, 0, Math.PI * 2)
+                            ctx.stroke()
+                        }
                         // 外周の細い線
                         ctx.lineCap = "butt"
                         ctx.lineWidth = R * dm.trackW
@@ -719,19 +744,19 @@ WidgetBase {
                         // 注意ゾーン: 目盛りの外側に黄色の帯 / 警告ゾーン: 赤い帯
                         if (root.hasCautionZone) {
                             ctx.lineWidth = R * 0.04
-                            ctx.strokeStyle = Theme.warn
+                            ctx.strokeStyle = root.dialWarn
                             for (const z of root.cautionZones) {
                                 ctx.beginPath()
-                                ctx.arc(cx, cy, R * 0.905, angV(z.lo), angV(z.hi))
+                                ctx.arc(cx, cy, R * dm.zoneR, angV(z.lo), angV(z.hi))
                                 ctx.stroke()
                             }
                         }
                         if (root.hasWarnZone) {
                             ctx.lineWidth = R * 0.04
-                            ctx.strokeStyle = Theme.error
+                            ctx.strokeStyle = root.dialError
                             for (const z of root.warnZones) {
                                 ctx.beginPath()
-                                ctx.arc(cx, cy, R * 0.905, angV(z.lo), angV(z.hi))
+                                ctx.arc(cx, cy, R * dm.zoneR, angV(z.lo), angV(z.hi))
                                 ctx.stroke()
                             }
                         }
@@ -815,7 +840,7 @@ WidgetBase {
                     }
 
                     // 内側の細い円(数字の内側の区切り。リングは中央に数値を大きく出すので描かない)
-                    if (root.dialStyle !== "ring") {
+                    if (dm.ringR > 0 && root.dialStyle !== "ring") {
                         ctx.lineCap = "butt"
                         ctx.lineWidth = Math.max(1, R * 0.008)
                         ctx.strokeStyle = root.dialLine
@@ -873,15 +898,15 @@ WidgetBase {
                         const a = angV(v)
                         if (!isMajor && root.dialStyle === "neon") continue   // ネオンは大目盛りだけ
                         ctx.lineWidth = R * (isMajor ? dm.majorW : dm.minorW)
-                        ctx.strokeStyle = inWarn ? Theme.error : inCaution ? Theme.warn
-                                                 : (isZero ? Theme.accent : (isMajor && root.dialStyle !== "neon" ? root.dialFg : root.dialFgDim))
+                        ctx.strokeStyle = inWarn ? root.dialError : inCaution ? root.dialWarn
+                                                 : (isZero && root.dialStyle !== "classic" ? Theme.accent : (isMajor && root.dialStyle !== "neon" ? root.dialFg : root.dialFgDim))
                         ctx.beginPath()
                         ctx.moveTo(cx + Math.cos(a) * R * (isMajor ? dm.majorIn : dm.minorIn), cy + Math.sin(a) * R * (isMajor ? dm.majorIn : dm.minorIn))
                         ctx.lineTo(cx + Math.cos(a) * R * dm.tickOut, cy + Math.sin(a) * R * dm.tickOut)
                         ctx.stroke()
                         if (isMajor) {
-                            ctx.fillStyle = inWarn ? Theme.error : inCaution ? Theme.warn
-                                                   : (isZero || root.dialStyle === "retro" || root.dialStyle === "marker" ? root.dialFg : root.dialFgDim)
+                            ctx.fillStyle = inWarn ? root.dialError : inCaution ? root.dialWarn
+                                                   : (isZero || root.dialStyle === "classic" || root.dialStyle === "retro" || root.dialStyle === "marker" ? root.dialFg : root.dialFgDim)
                             // 数字の大きさは側ごと・位置ごとに変わる(目盛りを分けていないときは一定)
                             ctx.font = "bold " + Math.max(8, Math.round(px * root.labelScaleAt(v))) + "px '" + Theme.numberFontFamily + "'"
                             ctx.fillText((isZero ? 0 : v / root.labelDiv).toFixed(t.dec),
@@ -907,14 +932,14 @@ WidgetBase {
                 }
                 readonly property string key: !visible ? "" :
                     [width, height, dial.cx, dial.cy, dial.rpx, JSON.stringify(litZones), root.dialStyle,
-                     root.startAngle, root.endAngle, root.splitScale, root.zeroAngle, Theme.warn].join("|")
+                     root.startAngle, root.endAngle, root.splitScale, root.zeroAngle, root.dialWarn].join("|")
                 onKeyChanged: if (visible) root.paintCanvas(cautionGlow)
                 onPaint: {
                     const ctx = getContext("2d")
                     ctx.reset()
                     const R = dial.rpx, dm = dial.dims
                     if (R <= 1 || !visible) return
-                    const r = bandOutside ? R * 0.905 : R * dm.trackR
+                    const r = bandOutside ? R * dm.zoneR : R * dm.trackR
                     const w = bandOutside ? R * 0.04 : R * dm.trackW
                     ctx.lineCap = "butt"
                     // 外側のにじみ(太く薄く)と、帯そのもの(明るく)
@@ -922,7 +947,7 @@ WidgetBase {
                         const a0 = dial.rad(dial.angOf(z.lo)), a1 = dial.rad(dial.angOf(z.hi))
                         for (const [k, a] of [[3.2, 0.18], [2.0, 0.35], [1.15, 1.0]]) {
                             ctx.lineWidth = w * k
-                            ctx.strokeStyle = Qt.rgba(Theme.warn.r, Theme.warn.g, Theme.warn.b, a)
+                            ctx.strokeStyle = Qt.rgba(root.dialWarn.r, root.dialWarn.g, root.dialWarn.b, a)
                             ctx.beginPath()
                             ctx.arc(dial.cx, dial.cy, r, a0, a1)
                             ctx.stroke()
@@ -1090,10 +1115,10 @@ WidgetBase {
                     id: needleShape
                     readonly property real tip: dial.rpx * dial.dims.needleTip
                     readonly property real tail: root.needleTail ? dial.rpx * root.tailLength : 0
-                    readonly property real base: Math.max(4, dial.rpx * 0.07)
+                    readonly property real base: Math.max(4, dial.rpx * (root.dialStyle === "classic" ? 0.062 : 0.07))
                     // レトロは、針の色が「テーマ」のままなら赤い針にする
                     readonly property color needleFill: root.warning ? root.warnFill
-                        : (root.lightFace && (root.themedValue("needleColor") === undefined || root.themedValue("needleColor") === "theme")
+                        : (root.lightFace && (root.themedValue("needleColor") === undefined || ["theme", "auto"].indexOf(root.themedValue("needleColor")) >= 0)
                            ? "#c62828" : root.needleColor)
                     // 出っ張りの色(色を決めていなければ針と同じ。警告中は色を決めていても赤)
                     readonly property color tailFill: root.warning ? root.warnFill : (root.tailOwnColor ? root.tailColor : needleFill)
@@ -1279,7 +1304,7 @@ WidgetBase {
                     anchors.verticalCenter: parent.verticalCenter
                     name: root.labelIcon
                     size: dialLabel.h
-                    color: root.alerting ? root.alertColor : Theme.accent
+                    color: root.alerting ? root.dialAlert : root.dialAccent
                     opacity: root.alerting ? root.blink : 1
                 }
                 Text {
@@ -1289,13 +1314,14 @@ WidgetBase {
                     font.bold: true
                     font.pixelSize: Math.max(10, dialLabel.h * 0.78)
                     elide: Text.ElideRight
-                    color: root.alerting ? root.alertColor : root.dialFgDim
+                    color: root.alerting ? root.dialAlert : root.dialFgDim
                     text: root.labelText
                 }
             }
 
             // ---- 中心円 ----
             Rectangle {
+                id: hubCap
                 z: 4   // 針の根元を隠す
                 visible: !root.needleless
                 x: dial.cx - width / 2
@@ -1310,6 +1336,17 @@ WidgetBase {
 
                 border.width: Math.max(1, dial.rpx * 0.02)
                 border.color: root.warning ? root.warnEdge : root.dialLine
+
+                // 実車の針の軸のふた: 縁より一回り内側を、上が明るく下が暗い丸みのある面にする
+                Rectangle {
+                    anchors.fill: parent
+                    anchors.margins: parent.border.width + parent.width * 0.09
+                    radius: width / 2
+                    gradient: Gradient {
+                        GradientStop { position: 0; color: Theme.mix(hubCap.color, "#ffffff", 0.2) }
+                        GradientStop { position: 1; color: Theme.mix(hubCap.color, "#000000", 0.25) }
+                    }
+                }
             }
 
             // ---- デジタル表示(アナログ+デジタル) ----

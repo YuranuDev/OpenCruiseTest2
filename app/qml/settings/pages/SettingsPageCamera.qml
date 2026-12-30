@@ -140,7 +140,7 @@ SettingsPage {
         SettingsRow {
             label: "使う値"
             description: "「自動」は、車から取れた舵角 → ジャイロからの推定 → ダミー の順に、あるものを使います。"
-                         + "車・ジャイロ(外付けセンサー)との通信はまだ無いので、今はダミーだけです"
+                         + "車・ジャイロ(外付けセンサー)との通信はまだ無いので、今は下のダミーをオンにしたときだけ値があります"
             SettingsChoice {
                 model: ["自動", "車の舵角", "ジャイロから推定"]
                 currentIndex: motion.steerSource
@@ -189,7 +189,7 @@ SettingsPage {
         }
         SettingsRow {
             label: "ダミーの舵角・位置"
-            description: "ダミーの車のデータを使っている間、舵角・ジャイロ・位置(軌跡)もダミーを作ります。本物の値が来たら、そちらを使います"
+            description: "動きを確かめるためのものです。オンにすると、ダミーの車のデータを使っている間、舵角・ジャイロ・位置(軌跡)もダミーを作ります。本物の値が来たら、そちらを使います"
             SettingsSwitch { checked: motion.mockMotion; onToggled: (value) => motion.mockMotion = value }
         }
     }

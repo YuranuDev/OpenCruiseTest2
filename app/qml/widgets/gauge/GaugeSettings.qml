@@ -62,15 +62,17 @@ WidgetSettingsBase {
     // 針と中心円が無い種類(マーカー・リング)
     readonly property bool needleless: dialStyle === "marker" || dialStyle === "ring"
     // 針の反対側の出っ張りの設定を出すか
-    readonly property bool tailShown: config.style !== "digital" && !needleless && config.needleTail !== false
+    readonly property bool tailShown: config.style !== "digital" && !needleless && config.needleTail === true
     // 「針と同じ」の見本の色(針の色の設定。テーマ・パネルはその色)
     readonly property color needleSwatch: {
-        const v = String(config.needleColor || "theme")
-        return v === "theme" ? Theme.accent : v === "panel" ? Theme.panel : v
+        const v = String(config.needleColor || "auto")
+        return v === "auto" ? autoNeedle : v === "theme" ? Theme.accent : v === "panel" ? Theme.panel : v
     }
+    // 針の色の「標準」(GaugeWidget の needleColor と同じ決め方)
+    readonly property color autoNeedle: needleless ? Theme.accent : dialStyle === "retro" ? "#c62828" : "#f44336"
     readonly property var colorOptions: [
         { label: "テーマ", value: "theme" }, { label: "パネル", value: "panel" },
-        { label: "白", value: "#ffffff" }, { label: "赤", value: "#f44336" },
+        { label: "白", value: "#ffffff" }, { label: "黒", value: "#24262b" }, { label: "赤", value: "#f44336" },
         { label: "橙", value: "#ff9800" }, { label: "黄", value: "#ffeb3b" },
         { label: "緑", value: "#4caf50" }, { label: "青", value: "#2196f3" },
         { label: "紫", value: "#9c27b0" }
@@ -101,6 +103,16 @@ WidgetSettingsBase {
                     if (root.altLooks.indexOf(look) < 0 && root.config.style === "digital") root.edit("style", "both")
                     root.edit("dialStyle", look)
                 }
+            }
+        }
+        SettingsRow {
+            visible: root.dialStyle === "classic" && root.config.style !== "digital"
+            label: "文字盤の色"
+            description: "黒は、昼の配色でも黒地に白い目盛りです(実車のメーター風)"
+            SettingsChoice {
+                model: ["黒", "パネルの色"]
+                currentIndex: root.config.dialFace === "panel" ? 1 : 0
+                onPicked: (i) => root.edit("dialFace", i === 1 ? "panel" : "black")
             }
         }
         SettingsRow {
@@ -527,7 +539,7 @@ WidgetSettingsBase {
             visible: root.config.style !== "digital" && !root.needleless
             label: "針の反対側の出っ張り"
             SettingsSwitch {
-                checked: root.config.needleTail !== false
+                checked: root.config.needleTail === true
                 onToggled: (v) => root.edit("needleTail", v)
             }
         }
@@ -576,7 +588,7 @@ WidgetSettingsBase {
             label: "中心円のサイズ"
             description: "メーターの半径に対する割合"
             WSStepper {
-                value: root.config.hubSize || 16
+                value: root.config.hubSize || 34
                 from: 8
                 to: 50
                 step: 2
@@ -592,8 +604,8 @@ WidgetSettingsBase {
                 width: Math.min(root.width, 620 * Theme.uiScale)
                 config: root.config
                 key: "hubColor"
-                defaultValue: "panel"
-                options: root.colorOptions
+                defaultValue: "#3a3d44"
+                options: [{ label: "標準", value: "#3a3d44" }].concat(root.colorOptions)
                 onEdited: (k, v) => root.edit(k, v)
             }
         }
@@ -608,8 +620,8 @@ WidgetSettingsBase {
                 width: Math.min(root.width, 620 * Theme.uiScale)
                 config: root.config
                 key: "needleColor"
-                defaultValue: "theme"
-                options: root.colorOptions
+                defaultValue: "auto"
+                options: [{ label: "標準", value: "auto", swatch: root.autoNeedle }].concat(root.colorOptions)
                 onEdited: (k, v) => root.edit(k, v)
             }
         }

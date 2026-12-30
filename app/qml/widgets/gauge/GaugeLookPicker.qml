@@ -15,7 +15,7 @@ Column {
 
     readonly property var sections: [
         { title: "円形のメーター", items: [
-            { id: "classic", name: "クラシック", icon: "speed", desc: "目盛り・警告帯・針" },
+            { id: "classic", name: "クラシック", icon: "speed", desc: "実車のような文字盤と針" },
             { id: "minimal", name: "シンプル", icon: "data_usage", desc: "細い進捗リングと針" },
             { id: "marker", name: "マーカー", icon: "navigation", desc: "外周を印が動く・大きな数値" },
             { id: "retro", name: "レトロ", icon: "watch", desc: "クリーム色の文字盤と赤い針" },

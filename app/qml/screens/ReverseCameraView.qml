@@ -205,9 +205,9 @@ Item {
         }
         MouseArea { id: gearMouse; anchors.fill: parent; anchors.margins: -8; enabled: gearBtn.opacity > 0.5; onClicked: adjust.begin() }
     }
-    // ---- 左下: 線が曲がる元(推定・ダミーのとき) ----
+    // ---- 左下: 舵角がダミーのときだけ、その印(車の舵角・推定のときは何も出さない) ----
     Rectangle {
-        visible: guides.visible && !adjust.active && reverseCamera.guideSteer && (motion.steerOrigin === "gyro" || motion.steerOrigin === "mock")
+        visible: guides.visible && !adjust.active && reverseCamera.guideSteer && motion.steerOrigin === "mock"
         anchors { left: parent.left; bottom: parent.bottom; margins: Theme.margin * 1.5 }
         width: originText.implicitWidth + 28 * root.unit
         height: Math.round(40 * root.unit)
@@ -219,7 +219,7 @@ Item {
             font.family: Theme.fontFamily
             font.pixelSize: Math.round(17 * root.unit)
             color: "#ffffff"
-            text: motion.steerOrigin === "mock" ? "舵角: ダミー" : "舵角: 推定(動き出すまでは前の値)"
+            text: "舵角: ダミー"
         }
     }
     GuideAdjust {

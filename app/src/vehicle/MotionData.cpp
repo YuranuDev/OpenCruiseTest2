@@ -37,7 +37,7 @@ MotionData::MotionData(QObject *parent) : QObject(parent) {
     steerInvert_ = store.value(QStringLiteral("motion/steerInvert"), false).toBool();
     yawInvert_ = store.value(QStringLiteral("motion/yawInvert"), false).toBool();
     wheelbase_ = std::clamp(store.value(QStringLiteral("motion/wheelbase"), 2.36).toDouble(), 1.5, 4.0);
-    mockMotion_ = store.value(QStringLiteral("motion/mock"), true).toBool();
+    mockMotion_ = store.value(QStringLiteral("motion/mock"), false).toBool();
     clock_.start();
     timer_.setInterval(100);
     connect(&timer_, &QTimer::timeout, this, [this]() {

@@ -4,6 +4,7 @@
 //  - 舵角が分かるとき(motion.steerAvailable)は、線そのものが、今のハンドルで下がる道すじに曲がる(自転車モデル。
 //    後輪の車軸の中心が曲がりの基準)。分からないときはまっすぐ
 //  - 色は、下がる距離で 赤(0.5 m まで)・黄(1 m まで)・緑(それより先)。区切りに横線と距離を出す
+//    左右の線は、区切りで切らずに 1 本につなげて描く(区切りごとに縁を付けると、縁が重なってつなぎ目が目立つため)
 // 地面の座標: x = 車の右向き [m]、y = バンパーからの後ろ向き [m]。映像は鏡像(映像の右 = 車の右)で映っている前提。
 import QtQuick
 import OpenCruise
@@ -93,19 +94,19 @@ Item {
             if (width <= 0 || height <= 0 || !root.valid) return
             const half = root.guide.carWidth / 2
             const lw = Math.max(3, height * 0.0085)
-            const stroke = (pts, color) => {
-                if (pts.length < 2) return
-                // 暗い縁を先に描いて、明るい映像の上でも見えるように
-                for (const [c, k] of [["rgba(0,0,0,0.55)", 2.0], [color, 1]]) {
-                    ctx.strokeStyle = c
-                    ctx.lineWidth = lw * k
-                    ctx.lineCap = "round"
-                    ctx.lineJoin = "round"
-                    ctx.beginPath()
+            // 線の並びを、まとめて 1 回で描く(半透明の色でも、重なったところが濃くならない)
+            const stroke = (lines, color, w) => {
+                ctx.strokeStyle = color
+                ctx.lineWidth = w
+                ctx.lineCap = "round"
+                ctx.lineJoin = "round"
+                ctx.beginPath()
+                for (const pts of lines) {
+                    if (pts.length < 2) continue
                     ctx.moveTo(pts[0][0], pts[0][1])
                     for (let i = 1; i < pts.length; ++i) ctx.lineTo(pts[i][0], pts[i][1])
-                    ctx.stroke()
                 }
+                ctx.stroke()
             }
             const at = (x0, s) => { const p = root.along(x0, s); return root.toScreen(p[0], p[1]) }
             const line = (x0, a, b) => {
@@ -117,13 +118,24 @@ Item {
                 }
                 return pts
             }
-            for (const b of root.bands.slice().reverse()) {   // 手前(赤)を最後に描いて上に重ねる
-                stroke(line(-half, b.a, b.b), b.color)
-                stroke(line(half, b.a, b.b), b.color)
-                // 区切りの横線(車幅いっぱい)
-                const cross = []
-                for (let i = 0; i <= 8; ++i) { const p = at(-half + 2 * half * i / 8, b.b); if (p) cross.push(p) }
-                stroke(cross, b.color)
+            // 区切りの横線(車幅いっぱい)
+            const cross = (s) => {
+                const pts = []
+                for (let i = 0; i <= 8; ++i) { const p = at(-half + 2 * half * i / 8, s); if (p) pts.push(p) }
+                return pts
+            }
+            const bands = root.bands
+            // 暗い縁を先に描いて、明るい映像の上でも見えるように(線と横線をまとめて 1 回で)
+            const end = bands[bands.length - 1].b
+            stroke([line(-half, 0, end), line(half, 0, end)].concat(bands.map(b => cross(b.b))), "rgba(0,0,0,0.55)", lw * 2)
+            // 色ごとに、手前の端(0 m)からその色の終わりまでを、遠い色から順に重ねる。下に前の色が続いているので、
+            // 色の変わり目にすき間や段が出ない
+            const colors = []
+            for (const b of bands) if (colors.indexOf(b.color) < 0) colors.push(b.color)
+            for (const c of colors.reverse()) {
+                const own = bands.filter(b => b.color === c)
+                const to = own[own.length - 1].b
+                stroke([line(-half, 0, to), line(half, 0, to)].concat(own.map(b => cross(b.b))), c, lw)
             }
             if (!root.showLabels) return
             ctx.font = "bold " + Math.round(Math.max(13, height * 0.03)) + "px sans-serif"

@@ -184,7 +184,7 @@ QtObject {
                 component: gaugeComp, settings: gaugeSettings,
                 defaultSize: { w: 3, h: 3 }, minSize: { w: 2, h: 2 }, maxSize: { w: 8, h: 6 },
                 defaultConfig: gaugeConfig({ metric: p.id, unit: "base", min: p.min, max: p.max,
-                                             dialStyle: "minimal", startAngle: -90, endAngle: 90 }),
+                                             startAngle: -90, endAngle: 90 }),
                 dragStart: "hold", mock: true
             })
         }
@@ -244,11 +244,12 @@ QtObject {
         return { min: spec.limitMin, max: spec.limitMax, unit: spec.units[0] }
     }
 
-    // メーターの共通の既定値に、種類ごとの値を重ねる
+    // メーターの共通の既定値に、種類ごとの値を重ねる。見た目は実車のメーターに近い形(黒い文字盤・赤い針・大きめの中心円)
+    // needleColor の "auto" は、針なら赤、針の無い種類(マーカー・リング)ならテーマの色
     function gaugeConfig(extra) {
-        return Object.assign({ style: "both", dialStyle: "classic", startAngle: -135, endAngle: 135,
-                               autoLabelPosition: true, needleTail: true, hubSize: 16, hubColor: "panel",
-                               needleColor: "theme", showIcon: true, blinkInterval: 0.76, blinkSmooth: true }, extra)
+        return Object.assign({ style: "both", dialStyle: "classic", dialFace: "black", startAngle: -135, endAngle: 135,
+                               autoLabelPosition: true, needleTail: false, hubSize: 34, hubColor: "#3a3d44",
+                               needleColor: "auto", showIcon: true, blinkInterval: 0.76, blinkSmooth: true }, extra)
     }
 
     // ---- 種類の一覧 ----
@@ -284,7 +285,7 @@ QtObject {
             description: "エンジン回転数のメーター(レッドゾーンの警告あり)",
             component: gaugeComp, settings: gaugeSettings,
             defaultSize: { w: 4, h: 5 }, minSize: { w: 2, h: 2 }, maxSize: { w: 8, h: 6 },
-            defaultConfig: gaugeConfig({ metric: "rpm", unit: "rpm", min: 0, max: 8000, dialStyle: "marker",
+            defaultConfig: gaugeConfig({ metric: "rpm", unit: "rpm", min: 0, max: 8000,
                                          warnEnabled: true, warn: 6500, caution: 5500, warnMessage: "回転数が高すぎます" }),
             dragStart: "hold", mock: true
         },
@@ -303,7 +304,7 @@ QtObject {
             component: gaugeComp, settings: gaugeSettings,
             defaultSize: { w: 3, h: 3 }, minSize: { w: 2, h: 2 }, maxSize: { w: 8, h: 6 },
             defaultConfig: gaugeConfig({ metric: "coolant", unit: "c", min: 40, max: 130,
-                                         dialStyle: "minimal", startAngle: -90, endAngle: 90,
+                                         startAngle: -90, endAngle: 90,
                                          warnEnabled: true, warn: 105, caution: 100, warnMessage: "水温が高すぎます" }),
             dragStart: "hold", mock: true
         },
@@ -313,7 +314,7 @@ QtObject {
             component: gaugeComp, settings: gaugeSettings,
             defaultSize: { w: 3, h: 3 }, minSize: { w: 2, h: 2 }, maxSize: { w: 8, h: 6 },
             defaultConfig: gaugeConfig({ metric: "fuel", unit: "pct", min: 0, max: 100,
-                                         dialStyle: "minimal", startAngle: -90, endAngle: 90,
+                                         startAngle: -90, endAngle: 90,
                                          warnEnabled: true, warn: 15, caution: 25, warnMessage: "燃料が残りわずかです" }),
             dragStart: "hold", mock: true
         },
@@ -323,7 +324,7 @@ QtObject {
             component: gaugeComp, settings: gaugeSettings,
             defaultSize: { w: 3, h: 3 }, minSize: { w: 2, h: 2 }, maxSize: { w: 8, h: 6 },
             defaultConfig: gaugeConfig({ metric: "oilTemp", unit: "c", min: 50, max: 150,
-                                         dialStyle: "minimal", startAngle: -90, endAngle: 90,
+                                         startAngle: -90, endAngle: 90,
                                          warnEnabled: true, warn: 130, caution: 120, warnMessage: "油温が高すぎます" }),
             dragStart: "hold", mock: true
         },
@@ -333,7 +334,7 @@ QtObject {
             component: gaugeComp, settings: gaugeSettings,
             defaultSize: { w: 3, h: 3 }, minSize: { w: 2, h: 2 }, maxSize: { w: 8, h: 6 },
             defaultConfig: gaugeConfig({ metric: "oilPressure", unit: "bar", min: 0, max: 8,
-                                         dialStyle: "minimal", startAngle: -90, endAngle: 90,
+                                         startAngle: -90, endAngle: 90,
                                          warnEnabled: true, warn: 0.8, caution: 1.5, warnMessage: "油圧が低すぎます" }),
             dragStart: "hold", mock: true
         },
@@ -343,7 +344,7 @@ QtObject {
             component: gaugeComp, settings: gaugeSettings,
             defaultSize: { w: 3, h: 3 }, minSize: { w: 2, h: 2 }, maxSize: { w: 8, h: 6 },
             defaultConfig: gaugeConfig({ metric: "voltage", unit: "v", min: 10, max: 16,
-                                         dialStyle: "minimal", startAngle: -90, endAngle: 90,
+                                         startAngle: -90, endAngle: 90,
                                          warnEnabled: true, warn: 12.0, caution: 12.5, warnMessage: "電圧が低下しています" }),
             dragStart: "hold", mock: true
         },

@@ -14,7 +14,7 @@
  *  - ジャイロからの推定: 曲率 κ = ヨーレート ÷ 車速、前輪の角度 = atan(κ × ホイールベース)。車速が 1.5 km/h より遅いと
  *    計算できないので、最後の値を 5 秒だけ保つ(止まったままハンドルを切っても分からない)
  *  - ジャイロのゼロ点は、止まっている間の平均で自動で合わせる
- * ダミー(mockMotion。既定はオン): 舵角・ヨーレート・位置を作る。バック中は大きく左右に、走行中は速度に合わせて小さく切る。
+ * ダミー(mockMotion。既定はオフ): 舵角・ヨーレート・位置を作る。バック中は大きく左右に、走行中は速度に合わせて小さく切る。
  *   本物の値が来たら、その項目はダミーを使わない。ダミーの車のデータ(can.mockGauges)がオフなら出さない。
  * G は、前後が車速の変化、左右がヨーレート × 車速(加速度センサーは使わない)。
  * 設定は QSettings の motion/ に保存する。ログは [MOTION] に英語で出す。
@@ -167,7 +167,7 @@ private:
     bool steerInvert_ = false;
     bool yawInvert_ = false;
     double wheelbase_ = 2.36;    // スズキ Kei
-    bool mockMotion_ = true;
+    bool mockMotion_ = false;
 };
 
 } // namespace opencruise
