@@ -58,7 +58,9 @@ ApplicationWindow {
         themeReady = true   // 初回テーマを適用してから昼夜別輝度を選ぶ(起動時の一瞬の誤切替を防ぐ)
         if (!displaySettings.isEglfs)
             window.screen = Qt.binding(() => window.findScreen(displaySettings.targetScreenName))
-        if (!splashExport) systemSound.play("start")   // 起動画面の書き出し(--export-splash)では鳴らさない
+        // 起動音は、オープニングが始まるときに鳴らす(SplashScreen)。オープニングを出さない起動(--skip-boot など)では、ここで鳴らす。
+        // 起動画面の書き出し(--export-splash)では鳴らさない
+        if (!splashExport && !splash.openingEnabled) systemSound.play("start")
     }
     onScreenChanged: if (!displaySettings.isEglfs) Qt.callLater(window.placeOnScreen)
     // 画面を移ったとき: 全画面なら一度ウィンドウに戻して出し直し、ウィンドウ表示なら新しい画面の中央へ置く
@@ -76,7 +78,7 @@ ApplicationWindow {
     }
     color: Theme.background
 
-    // 起動音(起動画面が出るタイミングで鳴らす。音量・出力先は設定の「システム」に従う)は上の Component.onCompleted で鳴らす
+    // 起動音の音量・出力先は、設定の「システム」に従う
 
     // ---- 初期セットアップ(SetupScreen)。初回の起動で出し、済んだら出さない。設定から開き直せる(hardwareSetup.reset) ----
     property bool setupSuppressed: (bootSkipped || startOnSettings || splashExport) && openSetupStep < 0
@@ -92,7 +94,7 @@ ApplicationWindow {
 
     // 下から出るメニュー(シート)を開閉する。設定画面などを開いているときは、メイン画面へ戻ってから開く
     function toggleMenu() {
-        if (boot.active || splash.noticeShowing || exitConfirmation.opened || setupShown || shutdownManager.state !== "idle") return
+        if (boot.active || !splash.openingDone || splash.noticeShowing || exitConfirmation.opened || setupShown || shutdownManager.state !== "idle") return
         if (stack.depth > 1) {
             stack.pop(null)
             if (stack.currentItem) stack.currentItem.menuOpen = true
@@ -128,6 +130,8 @@ ApplicationWindow {
                 exitConfirmation.close()
             } else if (notifications.historyOpen) {
                 notifications.historyOpen = false // 通知履歴を開いている間は、まずそれを閉じる
+            } else if (!splash.openingDone) {
+                splash.skipOpening()     // オープニングの間の Esc は、画面を押したときと同じ(待ちは打ち切らない)
             } else if (boot.active) {
                 boot.skip()
             } else if (splash.noticeShowing) {

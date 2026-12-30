@@ -248,6 +248,7 @@ AppSettings::AppSettings(QObject *parent) : QObject(parent) {
 
     // 数値用のフォント(空なら文章と同じ)。文章と違うフォントなら、その通常の太さも今読む(太字などは別スレッドで)
     numberItalic_ = store.value(QStringLiteral("ui/numberItalic"), true).toBool();
+    openingLength_ = qBound(0, store.value(QStringLiteral("ui/openingLength"), 0).toInt(), 1);
     QString numberFamily = store.value(QStringLiteral("ui/numberFontFamily"), QString()).toString();
     if (!numberFamily.isEmpty() && !fontFamilies_.contains(numberFamily)) {
         numberFamily.clear();
@@ -350,6 +351,16 @@ void AppSettings::setNumberItalic(bool italic) {
     numberItalic_ = italic;
     openStore().setValue(QStringLiteral("ui/numberItalic"), numberItalic_);
     emit numberItalicChanged();
+}
+
+void AppSettings::setOpeningLength(int length) {
+    length = qBound(0, length, 1);
+    if (length == openingLength_) {
+        return;
+    }
+    openingLength_ = length;
+    openStore().setValue(QStringLiteral("ui/openingLength"), openingLength_);
+    emit openingLengthChanged();
 }
 
 void AppSettings::setPowerMode(int mode) {

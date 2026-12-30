@@ -396,6 +396,9 @@ static int runApplication(int argc, char *argv[]) {
     // 音量(マップ音声・音楽音声・システム)と出力先の設定。AndroidAutoController より先に作る(寿命を app に合わせる)
     auto* audioSettings = new opencruise::AudioSettings(&app);
     opencruise::SystemSound systemSound(audioSettings); // 操作音・起動音(音量・出力先は「システム」の設定に従う)
+    systemSound.setOpeningShort(appSettings.openingLength() == 1);   // 起動音「オープニング」は、映像の長さに合わせる
+    QObject::connect(&appSettings, &opencruise::AppSettings::openingLengthChanged, &systemSound,
+                     [&]() { systemSound.setOpeningShort(appSettings.openingLength() == 1); });
     opencruise::BrightnessController brightnessController; // 画面の明るさ(バックライト or 暗幕。未対応環境でも動く)
     // カメラ画面: 録音のマイクと、再生の音の出口(音楽と同じ機器・音量)
     cameraStudio.setMicDevice([audioSettings]() { return audioSettings->alsaMicDevice(); });

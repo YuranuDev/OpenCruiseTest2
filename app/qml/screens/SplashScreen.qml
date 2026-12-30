@@ -1,13 +1,15 @@
-// 起動画面。完全な黒の背景に、ロゴ(YuranuDev)を画面の中央に出す(ロゴ以外は何も出さない)。
-//  - ロゴは縦横比を保ったまま、画面の大きさに合わせて大きさを決める(横は画面の半分まで、縦は画面の 4 割まで)
+// 起動画面。完全な黒の背景の中央に OpenCruise のロゴ(BootLogo)を出し、そこからオープニング(OpeningMovie)を始める。
 //  - Linux の起動画面(Plymouth)は、この画面を --export-splash で書き出した画像(同じ黒の背景と同じ位置のロゴ)を最初から出す。
-//    アプリはそれを消さずに引き継ぎ(handoff)、同じ位置に同じロゴを最初から出すので、動かず途切れずに切り替わる。
-//    Plymouth を経由しないとき(開発中の起動など)だけ、最初の 1 枚を描いてからロゴをゆっくりフェードインする
+//    アプリはそれを消さずに引き継ぎ(handoff)、同じ位置に同じロゴを最初から出すので、動かず途切れずにオープニングへ移る。
+//    Plymouth を経由しないとき(開発中の起動など)だけ、最初の 1 枚を描いてからロゴをフェードインする
+//  - オープニングの長さは、設定「画面 > オープニング」で選ぶ(標準・短め)。画面を押す(または Esc)と飛ばせる。
+//    起動の待ちのほうが長いときは、オープニングの最後の場面のまま待つ
 // BootManager(context property `boot`)の待ち(ESP32 などの応答待ち)は、これまでどおり C++ 側にある。ここは表示だけで、
 // 今の処理の内容(boot.summaryText)を、画面の下に小さく控えめに出す(各ステップの詳細はログに残る。問題があれば注意事項の画面に出す)。
 // Plymouth 用の画像(--export-splash)には出さない。
-// メイン画面ができて起動の待ちが終わったら(ready)、注意事項の画面に切り替える。一定時間(または OK)で注意事項が終わったら、
-// 起動画面を閉じてメイン画面へ移り(canClose)、メイン画面の動き(ゲージ・点滅・警告など)を始める(boot.release)。
+// メイン画面ができて起動の待ちが終わり(ready)、オープニングも終わったら(openingDone)、注意事項の画面に切り替える。
+// 一定時間(または OK)で注意事項が終わったら、起動画面を閉じてメイン画面へ移り(canClose)、
+// メイン画面の動き(ゲージ・点滅・警告など)を始める(boot.release)。
 import QtQuick
 import OpenCruise
 
@@ -23,11 +25,36 @@ Rectangle {
     property bool skipNotice: false
     property int noticeHoldMs: 8000          // 自動でメイン画面へ移るまでの時間(ms)。OK で先に進める
     property bool noticeDone: false
-    readonly property bool noticeShowing: ready && !skipNotice && !noticeDone && !exportMode
+    readonly property bool noticeShowing: ready && openingDone && !skipNotice && !noticeDone && !exportMode
     // 注意事項が終わった(出さない場合は待ちが終わった)ら、起動画面を閉じてメイン画面へ移る。同時に動きを始める合図(boot.release)を出す
-    readonly property bool canClose: ready && (skipNotice || noticeDone) && !exportMode
+    readonly property bool canClose: ready && openingDone && (skipNotice || noticeDone) && !exportMode
     onCanCloseChanged: if (canClose) boot.release()
     function dismissNotice() { noticeDone = true }
+
+    // ---- オープニング(OpeningMovie) ----
+    readonly property bool openingEnabled: !skipNotice && !exportMode   // --skip-boot / --open-settings / --export-splash では出さない
+    property bool openingDone: !openingEnabled      // 終わった・飛ばした(出さないときは最初から true)
+    property bool openingClosed: false              // 注意事項の画面に隠れたので、片付けた
+    function startOpening() {
+        if (movie.item.running) return
+        movie.item.start()
+        systemSound.play("start")    // 起動音。「オープニング」の音は、動きに合わせて作ってある
+        console.info("[boot] opening started (" + (movie.item.shortVersion ? "short" : "standard") + ", " + (movie.item.night ? "night" : "day") + ")")
+    }
+    // 飛ばす(画面を押す・Esc)。起動の待ちが残っていれば、最後の場面で待つ
+    function skipOpening() {
+        if (openingDone || !movie.item || !movie.item.running) return
+        systemSound.stopOpening()
+        movie.item.skip()
+        console.info("[boot] opening skipped")
+    }
+    function giveUpOpening(reason) {
+        if (openingDone) return
+        console.warn("[boot] opening not shown: " + reason)
+        openingClosed = true
+        openingDone = true
+        systemSound.play("start")
+    }
     // 注意事項の本文(アイコンは Material Icons の名前)
     readonly property var notices: [
         { icon: "traffic",      text: "必ず実際の交通規制(信号・標識・速度制限など)に従って走行してください。" },
@@ -36,8 +63,8 @@ Rectangle {
         { icon: "phone_android", text: "Android Auto など、スマホ連携の映像・音声・通知は、通信状況により遅れたり途切れたりすることがあります。" }
     ]
 
-    // 下へタッチを通さない
-    MouseArea { anchors.fill: parent; enabled: root.visible }
+    // 下へタッチを通さない。オープニングの間は、押すと飛ばす
+    MouseArea { anchors.fill: parent; enabled: root.visible; onClicked: root.skipOpening() }
 
     // 画面が実際に 1 枚描かれてから、ロゴを出し始める(起動の重い処理の間にフェードが進んでしまい、
     // 途中から急に出たように見えることがないように)
@@ -56,31 +83,44 @@ Rectangle {
     readonly property bool handoff: typeof splashHandoff !== "undefined" && splashHandoff === true
     readonly property bool exportMode: typeof splashExport !== "undefined" && splashExport === true
     readonly property real logoOpacity: (handoff || exportMode || revealed) ? 1 : 0
-    // --export-splash で C++ が呼ぶ: 進行バー(溝)の位置と大きさ(この画面の座標)と色
+    // --export-splash で C++ が呼ぶ: ロゴの下端の位置(この画面の座標)と色
     function bootImageGeometry() {
         // Plymouth が、パスワードの入力欄やメッセージをロゴの下に出すための位置(ロゴの下端)と、その文字の色
         const p = logo.mapToItem(root, 0, logo.height)
         return { logoBottom: p.y, backgroundColor: Theme.bootBackground.toString(), textColor: Theme.bootTextSecondary.toString() }
     }
 
-    // ---- 中央: ロゴ ----
-    // 背景は root の color(完全な黒)。ロゴの画像は周りに透明の余白があるので、文字のある範囲(sourceClipRect)だけを使い、
-    // 見た目の中央が画面の中央に合うようにする。縦横比は保つ
-    Image {
+    // ---- 中央: ロゴ(オープニングが始まるまで) ----
+    // 背景は root の color(完全な黒)
+    BootLogo {
         id: logo
-        source: "../../resources/images/YuranuDev_Brush_Script_Logo.png"
-        sourceClipRect: Qt.rect(132, 101, 1996, 577)   // 元の画像(2172 x 724)のうち、文字のある範囲(+ 少し余白)
-        readonly property real aspect: 1996 / 577
-        width: Math.round(Math.min(root.width * 0.5, root.height * 0.4 * aspect))
-        height: Math.round(width / aspect)
-        anchors.centerIn: parent
-        fillMode: Image.PreserveAspectFit
-        smooth: true
-        mipmap: true            // 縮小して使うので、ぎざぎざにならないように
-        asynchronous: false     // 最初の 1 枚から出せるように、描く前に読み込んでおく
+        visible: !(movie.item && movie.item.running)
         opacity: root.logoOpacity
-        // 引き継ぎ・書き出しのときは最初から出す(変化しない)。そうでないときだけ、ゆっくり浮かび上がらせる
-        Behavior on opacity { NumberAnimation { duration: 900; easing.type: Easing.InOutQuad } }
+        // 引き継ぎ・書き出しのときは最初から出す(変化しない)。そうでないときだけ、浮かび上がらせる
+        Behavior on opacity { NumberAnimation { id: logoFade; duration: 350; easing.type: Easing.InOutQuad } }
+    }
+
+    // ---- オープニング ----
+    // 画像の準備ができて、ロゴが出そろったら始める。終わったあとは、注意事項の画面に隠れるまで最後の場面を出しておく
+    Loader {
+        id: movie
+        anchors.fill: parent
+        active: root.openingEnabled && !root.openingClosed
+        sourceComponent: OpeningMovie {
+            shortVersion: appSettings.openingLength === 1
+            night: Theme.night
+            onEnded: root.openingDone = true
+        }
+        readonly property bool canStart: item !== null && item.ready && logo.opacity === 1
+        onCanStartChanged: if (canStart) root.startOpening()
+        readonly property bool broken: status === Loader.Error || (item !== null && item.failed)
+        onBrokenChanged: if (broken) root.giveUpOpening("cannot load the images")
+    }
+    // 画像がいつまでも読み終わらないときは、あきらめて先へ進む(起動を止めない)
+    Timer {
+        interval: 6000
+        running: root.openingEnabled && !root.openingDone && !(movie.item && movie.item.running)
+        onTriggered: root.giveUpOpening("the images are not ready")
     }
 
     // ---- 下: 今の処理の内容(控えめに。ロゴと一緒に浮かび上がる) ----
@@ -91,7 +131,7 @@ Rectangle {
         elide: Text.ElideRight
         font.family: Theme.fontFamily
         font.pixelSize: Math.round(15 * root.unit)
-        color: Theme.bootTextSecondary
+        color: movie.item && movie.item.running ? (Theme.night ? "#dfe6ff" : "#3d5a94") : Theme.bootTextSecondary   // 空の上では読める色に
         text: boot.summaryText
         visible: !root.exportMode
         opacity: root.logoOpacity * 0.7
@@ -107,6 +147,7 @@ Rectangle {
         // 一度出したら出したままにする(閉じるときは起動画面ごとフェードアウトするので、下の起動画面を見せない)
         opacity: (root.noticeShowing || root.noticeDone) ? 1 : 0
         visible: opacity > 0
+        onOpacityChanged: if (opacity === 1) root.openingClosed = true   // 隠れて見えないので、オープニングを片付ける
         Behavior on opacity { NumberAnimation { duration: 500; easing.type: Easing.OutCubic } }
 
         // 背景は、起動画面と同じ完全な黒(noticeLayer の color)

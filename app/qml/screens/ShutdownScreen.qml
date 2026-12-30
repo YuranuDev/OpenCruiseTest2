@@ -1,6 +1,6 @@
 // 終了の画面。終了の要求(ACC OFF。今は Ctrl+Shift+P)を受けたら、ほかの画面の上に全面で出す
 // (shutdownManager.state が "idle" 以外の間)。
-//  - 起動画面(SplashScreen)と同じ、完全な黒の背景の中央に YuranuDev のロゴだけを出す(同じ位置・同じ大きさ)
+//  - 起動画面(SplashScreen)と同じ、完全な黒の背景の中央に OpenCruise のロゴ(BootLogo)だけを出す(同じ位置・同じ大きさ)
 //  - その裏で終了処理(設定の保存・Android Auto の切断・ドアロックの解除など)を順に行う。今の処理の内容だけを、画面の下に
 //    小さく控えめに出す(起動画面と同じ。結果の詳細はログに残る)
 //  - 終了処理が全部済んだら(state が "ready")、ロゴと下の文字をゆっくりフェードアウトして真っ黒にし、それを描き終えてから
@@ -29,19 +29,8 @@ Rectangle {
         anchors.fill: parent
         visible: root.state_ !== "failed"
 
-        // ---- 中央: ロゴ(起動画面と同じ。SplashScreen.qml と合わせること) ----
-        Image {
-            id: logo
-            source: "../../resources/images/YuranuDev_Brush_Script_Logo.png"
-            sourceClipRect: Qt.rect(132, 101, 1996, 577)   // 元の画像(2172 x 724)のうち、文字のある範囲(+ 少し余白)
-            readonly property real aspect: 1996 / 577
-            width: Math.round(Math.min(root.width * 0.5, root.height * 0.4 * aspect))
-            height: Math.round(width / aspect)
-            anchors.centerIn: parent
-            fillMode: Image.PreserveAspectFit
-            smooth: true
-            mipmap: true
-        }
+        // ---- 中央: ロゴ(起動画面の最初・Plymouth の画像と同じ) ----
+        BootLogo { id: logo }
 
         // ---- 下: 今の処理の内容(控えめに。起動画面と同じ位置・大きさ) ----
         Text {

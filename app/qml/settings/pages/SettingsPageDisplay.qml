@@ -1,4 +1,5 @@
 // 設定「表示と操作 > 画面」: 画面の明るさ(brightnessController)、表示する画面・回転・画面の端のボタン(displaySettings)、
+//   起動時のオープニングの長さ(appSettings.openingLength)、
 //   eglfs での操作する画面と外部モニターへのミラー(drmDisplay)。
 import QtQuick
 import OpenCruise
@@ -96,6 +97,22 @@ SettingsPage {
             visible: !displaySettings.isEglfs
             text: "外部モニターへの複製表示(ミラー)は、OS のディスプレイ設定で行ってください。現在のプラットフォーム: "
                   + displaySettings.platformName
+        }
+    }
+
+    SettingsSection {
+        title: "オープニング"
+        icon: "movie"
+
+        SettingsRow {
+            label: "オープニングの長さ"
+            description: "起動時のオープニングの長さです。次の起動から変わります。オープニングの途中で画面を押すと飛ばせます"
+
+            SettingsChoice {
+                model: ["標準(約 5 秒)", "短め(約 3 秒)"]
+                currentIndex: appSettings.openingLength
+                onPicked: (index) => appSettings.openingLength = index
+            }
         }
     }
 

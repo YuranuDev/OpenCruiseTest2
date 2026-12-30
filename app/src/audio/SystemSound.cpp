@@ -36,6 +36,7 @@ const QString kUserPrefix = QStringLiteral("user:");
 const QStringList kCategories = {QStringLiteral("click"), QStringLiteral("start"), QStringLiteral("alert"),
                                  QStringLiteral("caution")};
 const QString kSynthId = QStringLiteral("synth"); ///< 警告音・注意音の「電子音(合成音)」
+const QString kOpeningId = QStringLiteral("opening"); ///< 起動音の「オープニング」(起動時のオープニングの動きに合わせた音)
 const QString kAlert = QStringLiteral("alert");
 const QString kCaution = QStringLiteral("caution");
 
@@ -172,11 +173,8 @@ QSettings openStore() {
                      QStringLiteral("OpenCruise"));
 }
 
-/// カテゴリの既定の音(同梱フォルダのファイル名)と、同梱フォルダが無いときに使うリソースの音
+/// カテゴリの既定の音(同梱フォルダのファイル名。起動音は defaultId の「オープニング」)と、同梱フォルダが無いときに使うリソースの音
 QString defaultFile(const QString &category) {
-    if (category == QStringLiteral("start")) {
-        return QStringLiteral("Start.wav");
-    }
     if (category == QStringLiteral("alert")) {
         return QStringLiteral("Beep.wav");
     }
@@ -190,6 +188,10 @@ QString fallbackResource(const QString &category) {
 }
 bool isCategory(const QString &category) {
     return kCategories.contains(category);
+}
+/// カテゴリの既定の音の id
+QString defaultId(const QString &category) {
+    return category == QStringLiteral("start") ? kOpeningId : kBuiltinPrefix + defaultFile(category);
 }
 /// 電子音(合成音)を作れるカテゴリ
 bool hasSynth(const QString &category) {
@@ -397,9 +399,13 @@ QVariantList SystemSound::soundOptions(const QString &category) const {
         list.append(QVariantMap{{QStringLiteral("id"), kSynthId}, {QStringLiteral("name"), QStringLiteral("電子音(自分で設定)")},
                                 {QStringLiteral("folder"), QStringLiteral("内蔵")}});
     }
+    if (category == QStringLiteral("start")) {
+        list.append(QVariantMap{{QStringLiteral("id"), kOpeningId}, {QStringLiteral("name"), QStringLiteral("オープニング(映像に合わせた曲)")},
+                                {QStringLiteral("folder"), QStringLiteral("同梱")}});
+    }
     const QString builtin = builtinSoundDirectory();
     QStringList builtinFiles = soundFiles(builtin.isEmpty() ? QString() : builtin + QLatin1Char('/') + category, category);
-    if (builtinFiles.isEmpty()) {
+    if (builtinFiles.isEmpty() && category != QStringLiteral("start")) {
         builtinFiles << defaultFile(category); // 同梱フォルダが無くても、既定の音(リソース)は選べるようにする
     }
     for (const QString &file : builtinFiles) {
@@ -416,7 +422,7 @@ QVariantList SystemSound::soundOptions(const QString &category) const {
 }
 
 QString SystemSound::selectedSound(const QString &category) const {
-    return openStore().value(QStringLiteral("sound/") + category, kBuiltinPrefix + defaultFile(category)).toString();
+    return openStore().value(QStringLiteral("sound/") + category, defaultId(category)).toString();
 }
 
 void SystemSound::setSelectedSound(const QString &category, const QString &id) {
@@ -431,7 +437,12 @@ void SystemSound::setSelectedSound(const QString &category, const QString &id) {
 }
 
 QUrl SystemSound::urlFor(const QString &category, const QString &id) const {
-    if (id.startsWith(kBuiltinPrefix)) {   // 電子音(synth)はファイルが無い。cueFor が WAV を作る
+    if (id == kOpeningId) {
+        const QString path = builtinSoundDirectory() + (openingShort_ ? QStringLiteral("/opening/OpeningShort.wav") : QStringLiteral("/opening/Opening.wav"));
+        if (category == QStringLiteral("start") && QFileInfo::exists(path)) {
+            return QUrl::fromLocalFile(path);
+        }
+    } else if (id.startsWith(kBuiltinPrefix)) {   // 電子音(synth)はファイルが無い。cueFor が WAV を作る
         const QString file = id.mid(kBuiltinPrefix.size());
         const QString builtin = builtinSoundDirectory();
         const QString path = builtin + QLatin1Char('/') + category + QLatin1Char('/') + file;
@@ -535,7 +546,7 @@ SystemSound::Cue SystemSound::cueFor(const QString &category, const QVariantMap 
     QUrl src = urlFor(category, id);
     if (src.isEmpty()) {
         log::warn("AUDIO", QStringLiteral("sound effect not found (%1: %2); using the default").arg(category, id));
-        src = urlFor(category, kBuiltinPrefix + defaultFile(category));
+        src = urlFor(category, defaultId(category));
     }
     if (src.isEmpty()) {
         return {};
@@ -1209,6 +1220,23 @@ void SystemSound::play(const QString &name) {
     } else if (name == QStringLiteral("alert") || name == QStringLiteral("caution")) {
         playCue(name, QVariantMap()); // 設定どおりの 1 クール
     }
+}
+
+void SystemSound::stopOpening() {
+    if (selectedSound(QStringLiteral("start")) == kOpeningId) {
+        onAudio([this]() {
+            startPending_ = false;
+            start_->stop();
+        });
+    }
+}
+
+void SystemSound::setOpeningShort(bool on) {
+    if (on == openingShort_) {
+        return;
+    }
+    openingShort_ = on;
+    loadCategory(QStringLiteral("start"));
 }
 
 void SystemSound::updateTouchLatch() {

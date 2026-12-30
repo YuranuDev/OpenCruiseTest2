@@ -166,6 +166,8 @@ qt_add_qml_module(opencruise
         qml/components/MaterialIcon.qml
         qml/components/MdiCodes.js
         qml/screens/SplashScreen.qml
+        qml/screens/OpeningMovie.qml
+        qml/screens/BootLogo.qml
         qml/screens/LauncherScreen.qml
         qml/components/LauncherTile.qml
         qml/osd/NotificationPopup.qml
@@ -235,7 +237,15 @@ qt_add_qml_module(opencruise
         qml/widgets/navigation/NavigationWidget.qml
         qml/widgets/navigation/NavigationSettings.qml
     RESOURCES
-        resources/images/YuranuDev_Brush_Script_Logo.png
+        resources/images/opening/logo.png
+        resources/images/opening/tachie.png
+        resources/images/opening/sky_day.png
+        resources/images/opening/sky_night.png
+        resources/images/opening/car.png
+        resources/images/opening/sparkle.png
+        resources/images/opening/star_yellow.png
+        resources/images/opening/star_pink.png
+        resources/images/opening/star_blue.png
         resources/fonts/MaterialIcons-Regular.ttf
         resources/fonts/materialdesignicons-webfont.ttf)
 
@@ -324,7 +334,7 @@ install(FILES resources/fonts/README-FONTS.md DESTINATION share/opencruise/fonts
 
 # ---------------------------------------------------------------------------
 # 効果音(カテゴリごとのフォルダ: sounds/click = 操作音、sounds/start = 起動音、sounds/alert = 警告音、sounds/caution = 注意音。
-# WAV のみ。起動音だけは MP3 も使える)。
+# WAV のみ。起動音だけは MP3 も使える)。sounds/opening は、起動時のオープニングに合わせた起動音(標準・短め)。
 # 実行ファイルの隣の sounds/ へコピーし、設定「サウンド」の一覧に出す(SystemSound が読む)。
 # 既定の Click.wav / Start.wav は、フォルダが無い環境でも鳴らせるようリソースにも埋め込む(上の RESOURCES)。
 # ---------------------------------------------------------------------------
