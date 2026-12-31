@@ -191,8 +191,10 @@ CameraStudio::CameraStudio(QObject *parent) : QObject(parent), shared_(std::make
             recordStartMs_ = shared_->nowMs();
             trackOrigin_ = false;
             track_.clear();
-            resetLaps();
-            startLap(recordStartMs_);
+            if (!raceLap_) {
+                resetLaps();
+                startLap(recordStartMs_);
+            }
         }
         if (recordLog_) log_.open(file);
         emit recordingChanged();
@@ -416,7 +418,7 @@ void CameraStudio::onMotion() {
             track_ = thin;
         }
         shared_->setTrack(track_);
-        if (lapAuto_ && lapPointSet_ && lapNumber_ > 0) {
+        if (lapAuto_ && lapPointSet_ && lapNumber_ > 0 && !raceLap_) {
             const double d = std::hypot((motion_->longitude() - lapLon_) * kLat * cosLat, (motion_->latitude() - lapLat_) * kLat);
             const qint64 at = lapGate_.update(d, shared_->nowMs());
             if (at >= 0) startLap(at);
@@ -437,7 +439,26 @@ void CameraStudio::startLap(qint64 atMs) {
     pushTimers();
     emit lapChanged();
 }
-void CameraStudio::lap() { startLap(shared_->nowMs()); }
+void CameraStudio::lap() { if (!raceLap_) startLap(shared_->nowMs()); }
+void CameraStudio::setRaceLap(bool on, int number, qint64 agoMs, qint64 lastMs, qint64 bestMs, double deltaS) {
+    if (!on) {
+        if (!raceLap_) return;
+        raceLap_ = false;
+        shared_->setLapDelta(qQNaN());
+        resetLaps();
+        return;
+    }
+    const bool renew = !raceLap_ || number != lapNumber_;
+    raceLap_ = true;
+    shared_->setLapDelta(deltaS);
+    if (!renew) return;
+    lapNumber_ = number;
+    lapStartMs_ = number > 0 ? shared_->nowMs() - agoMs : -1;
+    lastLapMs_ = lastMs;
+    bestLapMs_ = bestMs;
+    pushTimers();
+    emit lapChanged();
+}
 void CameraStudio::resetLaps() {
     lapNumber_ = 0;
     lapStartMs_ = lastLapMs_ = bestLapMs_ = -1;

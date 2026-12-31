@@ -22,7 +22,7 @@ Item {
 
     // ---- グリッド ----
     readonly property int cols: 12
-    readonly property int rows: 6
+    property int rows: 6               // 加速計測の画面(RaceRangeView)は 3
     readonly property real cellW: width / cols
     readonly property real cellH: height / rows
     // ウィジェット同士の隙間の半分

@@ -21,6 +21,7 @@ Item {
     signal addRequested()
     signal settingsRequested(var entries)
     signal addDecorRequested()
+    property bool placeOnly: false            // 配置だけ(テーマ・壁紙は出さない。加速計測の画面)
     property bool canUndo: false              // 飾りの画像の「元に戻す」
     signal undoRequested()
 
@@ -162,6 +163,7 @@ Item {
             if (pages && pages.count > 1) list.push({ id: "allPages", icon: "library_add_check", text: "全ページ選択", off: allWidgetCount === 0 })
             return list
         }
+        if (placeOnly) return list
         if (pages) list.push({ id: "decor", icon: "image", text: "飾り" })
         return list.concat([{ id: "theme", icon: "palette", text: "テーマ" }, { id: "wallpaper", icon: "wallpaper", text: "壁紙" }])
     }

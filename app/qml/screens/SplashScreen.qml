@@ -1,8 +1,9 @@
-// 起動画面。完全な黒の背景の中央に OpenCruise のロゴ(BootLogo)を出し、そこからオープニング(OpeningMovie)を始める。
+// 起動画面。完全な黒の背景の中央に OpenCruise のロゴ(BootLogo)を出し、そこからオープニングを始める。
 //  - Linux の起動画面(Plymouth)は、この画面を --export-splash で書き出した画像(同じ黒の背景と同じ位置のロゴ)を最初から出す。
 //    アプリはそれを消さずに引き継ぎ(handoff)、同じ位置に同じロゴを最初から出すので、動かず途切れずにオープニングへ移る。
 //    Plymouth を経由しないとき(開発中の起動など)だけ、最初の 1 枚を描いてからロゴをフェードインする
-//  - オープニングの長さは、設定「画面 > オープニング」で選ぶ(標準・短め)。画面を押す(または Esc)と飛ばせる。
+//  - オープニングの種類(カットイン・空のドライブ・メーター・ナイトドライブ)と長さ(標準・短め)は、設定「画面 > オープニング」で選ぶ。
+//    画面を押す(または Esc)と飛ばせる。
 //    起動の待ちのほうが長いときは、オープニングの最後の場面のまま待つ
 // BootManager(context property `boot`)の待ち(ESP32 などの応答待ち)は、これまでどおり C++ 側にある。ここは表示だけで、
 // 今の処理の内容(boot.summaryText)を、画面の下に小さく控えめに出す(各ステップの詳細はログに残る。問題があれば注意事項の画面に出す)。
@@ -31,20 +32,25 @@ Rectangle {
     onCanCloseChanged: if (canClose) boot.release()
     function dismissNotice() { noticeDone = true }
 
-    // ---- オープニング(OpeningMovie) ----
+    // ---- オープニング(OpeningBase を広げた各ムービー) ----
     readonly property bool openingEnabled: !skipNotice && !exportMode   // --skip-boot / --open-settings / --export-splash では出さない
+    readonly property bool shortOpening: appSettings.openingLength === 1
     property bool openingDone: !openingEnabled      // 終わった・飛ばした(出さないときは最初から true)
     property bool openingClosed: false              // 注意事項の画面に隠れたので、片付けた
+    // 画面の大きさが落ち着いてから始める(動きの位置は始めるときに決まるので、始めた直後に全画面へ切り替わるとずれるため)
+    property bool sizeSettled: false
+    Timer { id: settleTimer; interval: 150; running: true; onTriggered: root.sizeSettled = true }
+    onWidthChanged: { sizeSettled = false; settleTimer.restart() }
+    onHeightChanged: { sizeSettled = false; settleTimer.restart() }
     function startOpening() {
         if (movie.item.running) return
         movie.item.start()
-        systemSound.play("start")    // 起動音。「オープニング」の音は、動きに合わせて作ってある
-        console.info("[boot] opening started (" + (movie.item.shortVersion ? "short" : "standard") + ", " + (movie.item.night ? "night" : "day") + ")")
+        systemSound.play("start")    // 起動音(設定「効果音」で選んだもの)
+        console.info("[boot] opening started (style " + appSettings.openingStyle + ", " + (movie.item.shortVersion ? "short" : "standard") + ", " + (movie.item.night ? "night" : "day") + ")")
     }
     // 飛ばす(画面を押す・Esc)。起動の待ちが残っていれば、最後の場面で待つ
     function skipOpening() {
         if (openingDone || !movie.item || !movie.item.running) return
-        systemSound.stopOpening()
         movie.item.skip()
         console.info("[boot] opening skipped")
     }
@@ -106,13 +112,14 @@ Rectangle {
         id: movie
         anchors.fill: parent
         active: root.openingEnabled && !root.openingClosed
-        sourceComponent: OpeningMovie {
-            shortVersion: appSettings.openingLength === 1
-            night: Theme.night
-            onEnded: root.openingDone = true
-        }
-        readonly property bool canStart: item !== null && item.ready && logo.opacity === 1
+        // 設定の番号(appSettings.openingStyle)の順。選んだものだけを作る
+        sourceComponent: [cutInMovie, skyMovie, gaugeMovie, nightDriveMovie][appSettings.openingStyle] || cutInMovie
+        readonly property bool canStart: item !== null && item.ready && logo.opacity === 1 && root.sizeSettled
         onCanStartChanged: if (canStart) root.startOpening()
+        Component { id: cutInMovie;     OpeningCutIn      { shortVersion: root.shortOpening; night: Theme.night; onEnded: root.openingDone = true } }
+        Component { id: skyMovie;       OpeningSky        { shortVersion: root.shortOpening; night: Theme.night; onEnded: root.openingDone = true } }
+        Component { id: gaugeMovie;     OpeningGauge      { shortVersion: root.shortOpening; night: Theme.night; onEnded: root.openingDone = true } }
+        Component { id: nightDriveMovie; OpeningNightDrive { shortVersion: root.shortOpening; night: Theme.night; onEnded: root.openingDone = true } }
         readonly property bool broken: status === Loader.Error || (item !== null && item.failed)
         onBrokenChanged: if (broken) root.giveUpOpening("cannot load the images")
     }
@@ -131,7 +138,7 @@ Rectangle {
         elide: Text.ElideRight
         font.family: Theme.fontFamily
         font.pixelSize: Math.round(15 * root.unit)
-        color: movie.item && movie.item.running ? (Theme.night ? "#dfe6ff" : "#3d5a94") : Theme.bootTextSecondary   // 空の上では読める色に
+        color: movie.item && movie.item.running ? movie.item.statusColor : Theme.bootTextSecondary   // 映像の上では、それに合わせた色に
         text: boot.summaryText
         visible: !root.exportMode
         opacity: root.logoOpacity * 0.7
@@ -151,6 +158,29 @@ Rectangle {
         Behavior on opacity { NumberAnimation { duration: 500; easing.type: Easing.OutCubic } }
 
         // 背景は、起動画面と同じ完全な黒(noticeLayer の color)
+
+        // 右下に、注意を呼びかける女の子を置く。文章のカード(下の余白だけ)・ボタン・残り時間の線に重ならない大きさにして、
+        // 置く場所が狭い画面では出さない
+        Image {
+            id: noticeGirl
+            readonly property real cardBottom: noticeBlock.y + (noticeCard.y + noticeCard.height) * noticeBlock.scale
+            readonly property real roomRight: (parent.width - Math.max(okButton.width, noticeTrack.width) * noticeBlock.scale) / 2 - 28 * root.unit
+            readonly property real aspect: sourceSize.height > 0 ? sourceSize.width / sourceSize.height : 1
+            height: Math.floor(Math.min(parent.height * 0.42, parent.height - cardBottom + 20 * root.unit, roomRight / aspect))
+            width: Math.round(height * aspect)
+            anchors.right: parent.right
+            anchors.rightMargin: Math.round(16 * root.unit)
+            y: parent.height - height * shown
+            visible: height >= 110 * root.unit
+            z: 1                    // カードの縁に、帽子が少しかかる
+            source: "../../resources/images/notice_girl.png"
+            asynchronous: true
+            smooth: true
+            mipmap: true
+            // 注意事項が出たら、下からひょこっと出てくる
+            property real shown: root.noticeShowing || root.noticeDone ? 1 : 0
+            Behavior on shown { SequentialAnimation { PauseAnimation { duration: 300 } NumberAnimation { duration: 420; easing.type: Easing.OutCubic } } }
+        }
 
         // 入りきらない画面では、全体を少し縮める
         Column {
@@ -190,6 +220,7 @@ Rectangle {
 
             // 本文のカード
             Rectangle {
+                id: noticeCard
                 width: parent.width
                 height: noticeList.implicitHeight + 2 * 24 * root.unit
                 radius: Theme.radius + 6

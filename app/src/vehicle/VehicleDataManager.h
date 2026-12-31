@@ -49,6 +49,7 @@
 #include <QObject>
 #include <QTimer>
 #include <QElapsedTimer>
+#include <functional>
 #include <memory>
 #include <random>
 
@@ -173,6 +174,10 @@ public:
     bool dataAvailable() const { return mockGauges_; }
     bool mockGauges() const { return mockGauges_; }
     void setMockGauges(bool enabled);
+    /**
+     * @brief ダミーの車の速さを外から決める口(レースモードの試験用の走り)。目標の速さ [m/s] を返す。NaN なら、いつもの走行パターン。
+     */
+    void setMockTarget(std::function<double()> target) { mockTarget_ = std::move(target); }
     bool mockHeadlightsOn() const { return headlightState_ == HeadlightState::ON; }
     void setMockHeadlightsOn(bool enabled);
     bool seatbeltFastened() const { return seatbeltFastened_; }
@@ -247,7 +252,7 @@ private:
         double launchHoldS;        ///< 発進: ブレーキを離してからアクセルを踏むまで [s](この間はクリープで進む)
     };
     static const StyleParams &paramsFor(DriveStyle style);
-    const StyleParams &params() const { return paramsFor(style_); }
+    const StyleParams &params() const { return paramsFor(mockForced_ ? DriveStyle::Aggressive : style_); }
 
     /**
      * @brief 経過時間から 1 ステップ分のシミュレーションを進めて値を更新する。
@@ -334,6 +339,8 @@ private:
     double speedMs_ = 0.0;       ///< 車速 [m/s]
     double throttle_ = 0.0;      ///< アクセル開度 0〜1
     double brakePedal_ = 0.0;    ///< ブレーキの踏み込み量 0〜1
+    std::function<double()> mockTarget_;
+    bool mockForced_ = false;    ///< mockTarget_ が速さを決めている
     double launchHoldS_ = 0.0;   ///< 発進でアクセルを踏むまでの残り時間 [s]
     int gear_ = 1;               ///< ギア(1〜6)
     double shiftLeftS_ = 0.0;    ///< 変速中の残り時間 [s](この間は駆動力が抜ける)

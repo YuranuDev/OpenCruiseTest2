@@ -196,6 +196,12 @@ public:
 
     /** @brief 車の動き(G・位置)の出どころを渡す(起動時に 1 度だけ)。 */
     void setMotion(MotionData *motion);
+    /**
+     * @brief レースモードのラップを、タイマー(ラップ)の表示に使う。on が false なら使うのをやめる
+     * (元の、ボタン・地点でのラップに戻る)。number が 0 の間は、スタートを待っている。
+     * agoMs は今の周が始まってからの時間、deltaS はベストとの差(分からなければ NaN)。
+     */
+    void setRaceLap(bool on, int number, qint64 agoMs, qint64 lastMs, qint64 bestMs, double deltaS);
     /** @brief 録音に使うマイク(ALSA の機器名)の取り方を渡す。 */
     void setMicDevice(std::function<QString()> reader) { micDevice_ = std::move(reader); }
     /** @brief 再生の音を出す機器と音量の取り方を渡す。 */
@@ -336,6 +342,7 @@ private:
     int lapNumber_ = 0;
     qint64 lapStartMs_ = -1, lastLapMs_ = -1, bestLapMs_ = -1;
     bool lapAuto_ = false, lapPointSet_ = false;
+    bool raceLap_ = false;       // レースモードのラップを出している
     double lapLat_ = 0, lapLon_ = 0;
     LapGate lapGate_;
     QThreadPool thumbPool_;

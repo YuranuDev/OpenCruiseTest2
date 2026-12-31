@@ -8,10 +8,8 @@
  *   ユーザーフォルダ: ~/.local/share/OpenCruise/sounds/<カテゴリ>/  (起動時に作る。ここへ WAV を置くと一覧に出る)
  *   カテゴリ: click(操作音) / start(起動音) / alert(警告音: メーターのしきい値超えのビープ。鳴らすのは WarningAlarm だけ) /
  *             caution(注意音: メーターが注意値を超えたときに 1 回だけ鳴らす。鳴らすのは WarningAlarm だけ)
- * 選んだ音は QSettings(sound/<カテゴリ>)に保存する。既定は同梱の Click.wav / Beep.wav / Caution.wav と、起動音は「オープニング」で、
+ * 選んだ音は QSettings(sound/<カテゴリ>)に保存する。既定は同梱の Click.wav / Bell1.wav / Beep.wav / Caution.wav で、
  * 同梱フォルダが見つからないときはリソースに埋め込んだ同じ音で鳴らす。「なし」を選ぶと鳴らさない。
- * 起動音の「オープニング」(id: opening)は、起動時のオープニング(OpeningMovie.qml)の動きに合わせた音。同梱フォルダの
- * opening/ の Opening.wav / OpeningShort.wav を、オープニングの長さの設定(setOpeningShort)に合わせて使う。
  * 再生は QSoundEffect なので、操作音・警告音に使えるのは WAV だけ(すぐ鳴らす・繰り返すため)。
  * 起動音だけは MP3 も選べる(MP3 を選んだときは QMediaPlayer で鳴らす。鳴り始めまで少し時間がかかってもよいため)。
  * 試聴も、MP3 なら QMediaPlayer で鳴らす。
@@ -143,11 +141,6 @@ public:
      * @param name "click"(操作音)/ "start"(起動音)/ "alert"(警告音)/ "caution"(注意音)
      */
     Q_INVOKABLE void play(const QString &name);
-
-    /** @brief オープニングを飛ばしたとき、起動音が「オープニング」なら止める(ほかの起動音は、最後まで鳴らす)。 */
-    Q_INVOKABLE void stopOpening();
-    /** @brief オープニングの長さ(設定)に合わせて、起動音「オープニング」の音を切り替える。 */
-    void setOpeningShort(bool on);
 
     /**
      * @brief カテゴリで選べる音の一覧。先頭は「なし」。
@@ -327,7 +320,6 @@ private:
     bool previewPending_ = false;
     bool clickMuted_ = false;  ///< 操作音に「なし」を選んでいる
     bool startMuted_ = false;  ///< 起動音に「なし」を選んでいる
-    bool openingShort_ = false;    ///< 起動音「オープニング」に、短めの音を使う
     bool alertMuted_ = false;  ///< 警告音に「なし」を選んでいる
     bool cautionMuted_ = false; ///< 注意音に「なし」を選んでいる
     QElapsedTimer sinceAlertShot_; ///< 前に警告の 1 クールを鳴らしてから(鳴っている間は注意の 1 クールを重ねない)

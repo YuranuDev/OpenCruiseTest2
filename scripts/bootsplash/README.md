@@ -57,7 +57,7 @@ sudo scripts/bootsplash/uninstall.sh
   3. その後で `plymouth quit --retain-splash`(画面はもうアプリのものなので、黒くなりません)
 
   アプリは `OPENCRUISE_SPLASH_HANDOFF=1` で起動され、起動画面(黒の背景 + 中央のロゴ)を
-  フェードせずに最初から出し、そこからオープニング(`app/qml/screens/OpeningMovie.qml`)を始めるので、途切れて見えません。
+  フェードせずに最初から出し、そこからオープニング(`app/qml/screens/Opening*.qml`)を始めるので、途切れて見えません。
 - シャットダウン・再起動のとき(終了画面への引き継ぎ):
   1. systemd がアプリに SIGTERM を送ると、アプリは今の画面を Plymouth の画像(`background.png`)へ 0.3 秒で切り替え、
      描き終えてから終わる(3 秒たっても終われなければ、そのまま終わる。サービスの停止の待ちは 10 秒)

@@ -58,6 +58,8 @@ qt_add_executable(opencruise
     src/camera/StudioRecorder.cpp
     src/camera/StudioLog.cpp
     src/camera/StudioPlayer.cpp
+    src/race/RaceTiming.cpp
+    src/race/RaceMode.cpp
     src/audio/AudioSettings.cpp
     src/display/BrightnessController.cpp
     src/core/BootManager.cpp
@@ -109,6 +111,25 @@ qt_add_qml_module(opencruise
         qml/screens/CameraStudioScreen.qml
         qml/screens/CameraStudioItemPanel.qml
         qml/screens/CameraStudioPlayer.qml
+        qml/race/RaceScreen.qml
+        qml/race/RaceTimerView.qml
+        qml/race/RaceCameraView.qml
+        qml/race/RaceRangeView.qml
+        qml/race/RaceRangeDialog.qml
+        qml/race/RaceRangeData.qml
+        qml/race/RaceGraphWidget.qml
+        qml/race/RaceSplitsWidget.qml
+        qml/race/RaceRangeDeltaWidget.qml
+        qml/race/RaceGWidget.qml
+        qml/race/RaceWidgetSettings.qml
+        qml/race/RaceHistory.qml
+        qml/race/RaceCourses.qml
+        qml/race/RaceMap.qml
+        qml/race/RaceGBall.qml
+        qml/race/RaceShiftLamps.qml
+        qml/race/RaceButton.qml
+        qml/race/RaceDelta.qml
+        qml/race/RaceText.js
         qml/services/CameraStudioFeeder.qml
         qml/settings/SettingsCategory.qml
         qml/settings/SettingsCategoryButton.qml
@@ -139,6 +160,7 @@ qt_add_qml_module(opencruise
         qml/settings/pages/SettingsPageAlerts.qml
         qml/settings/pages/SettingsPageCamera.qml
         qml/settings/pages/SettingsPageRecording.qml
+        qml/settings/pages/SettingsPageRace.qml
         qml/screens/ReverseCameraView.qml
         qml/screens/GuideLines.qml
         qml/screens/GuideAdjust.qml
@@ -166,7 +188,11 @@ qt_add_qml_module(opencruise
         qml/components/MaterialIcon.qml
         qml/components/MdiCodes.js
         qml/screens/SplashScreen.qml
-        qml/screens/OpeningMovie.qml
+        qml/screens/OpeningBase.qml
+        qml/screens/OpeningCutIn.qml
+        qml/screens/OpeningSky.qml
+        qml/screens/OpeningGauge.qml
+        qml/screens/OpeningNightDrive.qml
         qml/screens/BootLogo.qml
         qml/screens/LauncherScreen.qml
         qml/components/LauncherTile.qml
@@ -246,6 +272,23 @@ qt_add_qml_module(opencruise
         resources/images/opening/star_yellow.png
         resources/images/opening/star_pink.png
         resources/images/opening/star_blue.png
+        resources/images/opening/bust.png
+        resources/images/opening/rays.png
+        resources/images/opening/dots.png
+        resources/images/opening/shade_pink.png
+        resources/images/opening/shade_blue.png
+        resources/images/opening/wordmark.png
+        resources/images/opening/flare.png
+        resources/images/opening/gauge_face.png
+        resources/images/opening/gauge_needle.png
+        resources/images/opening/gauge_trail.png
+        resources/images/opening/gauge_hub.png
+        resources/images/opening/gauge_digits.png
+        resources/images/opening/night_bg.png
+        resources/images/opening/night_dash.png
+        resources/images/opening/night_lamp.png
+        resources/images/opening/night_car.png
+        resources/images/notice_girl.png
         resources/fonts/MaterialIcons-Regular.ttf
         resources/fonts/materialdesignicons-webfont.ttf)
 
@@ -334,7 +377,7 @@ install(FILES resources/fonts/README-FONTS.md DESTINATION share/opencruise/fonts
 
 # ---------------------------------------------------------------------------
 # 効果音(カテゴリごとのフォルダ: sounds/click = 操作音、sounds/start = 起動音、sounds/alert = 警告音、sounds/caution = 注意音。
-# WAV のみ。起動音だけは MP3 も使える)。sounds/opening は、起動時のオープニングに合わせた起動音(標準・短め)。
+# WAV のみ。起動音だけは MP3 も使える)。
 # 実行ファイルの隣の sounds/ へコピーし、設定「サウンド」の一覧に出す(SystemSound が読む)。
 # 既定の Click.wav / Start.wav は、フォルダが無い環境でも鳴らせるようリソースにも埋め込む(上の RESOURCES)。
 # ---------------------------------------------------------------------------

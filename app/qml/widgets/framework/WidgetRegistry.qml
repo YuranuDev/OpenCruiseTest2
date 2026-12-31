@@ -36,6 +36,8 @@ QtObject {
         { id: "notification", name: "通知連携",           icon: "notifications" },
         { id: "system",       name: "システム",           icon: "memory" }
     ]
+    // レースモードの「加速計測」の画面でだけ出すジャンル(ほかの画面では計測していないので出さない)
+    readonly property var raceGenres: [{ id: "race", name: "加速計測", icon: "timer" }]
 
     // ---- 本体と設定画面 ----
     // 作っている途中のウィジェットの数と、作り終えた数(WidgetHost が数える。起動画面の「ウィジェット」の段階に使う)
@@ -96,6 +98,14 @@ QtObject {
     property Component gearComp: Component { GearWidget {} }          // ギア表示
     property Component gearSettings: Component { GearSettings {} }
     property Component pcStatsComp: Component { PcStatsWidget {} }    // PC 統計(CPU・GPU・メモリ)
+    property Component raceGraphComp: Component { RaceGraphWidget {} }     // ここから 4 つは加速計測の画面用
+    property Component raceSplitsComp: Component { RaceSplitsWidget {} }
+    property Component raceDeltaComp: Component { RaceRangeDeltaWidget {} }
+    property Component raceGComp: Component { RaceGWidget {} }
+    property Component raceGraphSettings: Component { RaceWidgetSettings { kind: "raceGraph" } }
+    property Component raceSplitsSettings: Component { RaceWidgetSettings { kind: "raceSplits" } }
+    property Component raceDeltaSettings: Component { RaceWidgetSettings { kind: "raceRangeDelta" } }
+    property Component raceGSettings: Component { RaceWidgetSettings { kind: "raceG" } }
     property Component pcStatsSettings: Component { PcStatsSettings {} }
 
     // ---- メーター(GaugeWidget)で測れる値の定義。種類ごとの defaultConfig の metric で選ぶ ----
@@ -429,7 +439,33 @@ QtObject {
             defaultConfig: { metric: "boost", windowSec: 60, autoScale: false, fill: true, showStats: true },
             dragStart: "hold", mock: true
         }
-    ].concat(ecuTypes()).concat(specialTypes())
+    ].concat(ecuTypes()).concat(specialTypes()).concat(raceTypes())
+
+    // ---- 加速計測の画面用(大きく見せている条件の値を出す。race.focusId) ----
+    function raceTypes() {
+        const base = { genre: "race", dragStart: "hold", mock: false }
+        return [
+            Object.assign({ type: "raceGraph", name: "加速グラフ", icon: "show_chart",
+                            description: "時間と速度の線。今回の計測を、最速のときの線と重ねて比べる", component: raceGraphComp, settings: raceGraphSettings,
+                            defaultSize: { w: 5, h: 3 }, minSize: { w: 3, h: 2 }, maxSize: { w: 12, h: 6 }, defaultConfig: {} }, base),
+            Object.assign({ type: "raceSplits", name: "通過タイム", icon: "format_list_numbered",
+                            description: "20・40・60 km/h などを、何秒で通ったか。最速のときとの差も出す", component: raceSplitsComp, settings: raceSplitsSettings,
+                            defaultSize: { w: 3, h: 3 }, minSize: { w: 2, h: 2 }, maxSize: { w: 6, h: 6 }, defaultConfig: {} }, base),
+            Object.assign({ type: "raceRangeDelta", name: "最速との差", icon: "mdi:plus-minus-variant",
+                            description: "同じ速度に届いた時点で、最速のときより何秒速いか・遅いか", component: raceDeltaComp, settings: raceDeltaSettings,
+                            defaultSize: { w: 3, h: 2 }, minSize: { w: 2, h: 1 }, maxSize: { w: 6, h: 6 }, defaultConfig: {} }, base),
+            Object.assign({ type: "raceG", name: "G メーター", icon: "my_location",
+                            description: "前後・左右の G を丸い図で(左右は、ジャイロか舵角があるとき)", component: raceGComp, settings: raceGSettings,
+                            defaultSize: { w: 2, h: 3 }, minSize: { w: 2, h: 2 }, maxSize: { w: 6, h: 6 }, defaultConfig: {} }, base)
+        ]
+    }
+    // 加速計測の画面の初期配置(12 x 3 マス)
+    readonly property var raceDefaultLayout: [
+        { type: "raceGraph",  col: 0,  row: 0, w: 5, h: 3 },
+        { type: "raceSplits", col: 5,  row: 0, w: 3, h: 3 },
+        { type: "tacho",      col: 8,  row: 0, w: 2, h: 3 },
+        { type: "raceG",      col: 10, row: 0, w: 2, h: 3 }
+    ]
 
     // ---- 「おすすめの表示」(追加パネルの「車両」の先頭) ----
     // まとめて見るウィジェット(マルチ・警告灯パネル・ギア)と、メーターの見た目違いの入り口(variant)。

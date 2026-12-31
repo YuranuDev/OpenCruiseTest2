@@ -17,6 +17,7 @@ QSettings openStore() {
 }
 const QString kKey = QStringLiteral("widgets/layout");
 const QString kAaKey = QStringLiteral("widgets/aaLayout");
+const QString kRaceKey = QStringLiteral("widgets/raceLayout");
 const QString kAaCornerKey = QStringLiteral("widgets/aaCorner");
 const QString kAaColsKey = QStringLiteral("widgets/aaCols");
 const QString kAaRowsKey = QStringLiteral("widgets/aaRows");
@@ -32,6 +33,7 @@ WidgetStore::WidgetStore(QObject *parent) : QObject(parent) {
     QSettings store = openStore();
     layoutJson_ = store.value(kKey).toString();
     aaLayoutJson_ = store.value(kAaKey).toString();
+    raceLayoutJson_ = store.value(kRaceKey).toString();
     aaCorner_ = std::clamp(store.value(kAaCornerKey, 0).toInt(), 0, 3);
     aaCols_ = std::clamp(store.value(kAaColsKey, 9).toInt(), kAaMinCols, kGridCols);
     aaRows_ = std::clamp(store.value(kAaRowsKey, kGridRows).toInt(), kAaMinRows, kGridRows);
@@ -80,6 +82,20 @@ void WidgetStore::setAaLayoutJson(const QString &json) {
         store.setValue(kAaKey, json);
     }
     emit aaLayoutJsonChanged();
+}
+
+void WidgetStore::setRaceLayoutJson(const QString &json) {
+    if (raceLayoutJson_ == json) {
+        return;
+    }
+    raceLayoutJson_ = json;
+    QSettings store = openStore();
+    if (json.isEmpty()) {
+        store.remove(kRaceKey);
+    } else {
+        store.setValue(kRaceKey, json);
+    }
+    emit raceLayoutJsonChanged();
 }
 
 void WidgetStore::setAaCorner(int corner) {

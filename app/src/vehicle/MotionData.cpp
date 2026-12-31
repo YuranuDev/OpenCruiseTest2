@@ -137,6 +137,7 @@ void MotionData::setPosition(double latitude, double longitude, double altitude,
     gpsAlt_ = std::isfinite(altitude) ? altitude : 0.0;
     gpsHeading_ = std::isfinite(headingDeg) ? headingDeg : heading_;
     posAt_.start();
+    emit positionFix(gpsLat_, gpsLon_, clock_.elapsed());
 }
 
 void MotionData::step(double dt) {
@@ -148,13 +149,18 @@ void MotionData::step(double dt) {
     const double ms = speedKmh_ / 3.6;
     const double signedMs = reverse_ ? -ms : ms;
     // ダミーは、車速もダミーのときだけ(本物の車速とダミーの動きを混ぜない)
-    const bool mock = mockMotion_ && speedOk_ && speedMock;
+    // 試験用のコースを走らせている間は、ハンドルと位置をコースに合わせる(mockMotion の設定に関係なく)
+    MockPose pose;
+    const bool path = mockPath_ && speedOk_ && speedMock && !posAt_.isValid() && mockPath_(ms * dt, pose);
+    const bool mock = (mockMotion_ || path) && speedOk_ && speedMock;
 
     // ---- ダミーの運転(ハンドルの角度) ----
     mockT_ += dt;
     if (mock) {
         double target;
-        if (reverse_) {
+        if (path) {
+            target = mockWheel_ = wheelForCurvature(pose.curvature);
+        } else if (reverse_) {
             target = 420.0 * std::sin(mockT_ * 2 * kPi / 14.0);
         } else {
             // 横 G が 0.25 G くらいまでになる曲率で、ゆっくり左右へ
@@ -226,6 +232,13 @@ void MotionData::step(double dt) {
         lon_ = gpsLon_;
         alt_ = gpsAlt_;
         heading_ = gpsHeading_;
+    } else if (path) {
+        posOk_ = posMock_ = true;
+        lat_ = pose.lat;
+        lon_ = pose.lon;
+        alt_ = 5.0;
+        heading_ = pose.heading;
+        emit positionFix(lat_, lon_, clock_.elapsed());
     } else if (mock && !posAt_.isValid()) {   // 本物の位置が 1 度でも来たら、途切れてもダミーへは戻さない
         mockHeading_ = std::fmod(mockHeading_ + yawRate_ * dt + 360.0, 360.0);
         mockLat_ += signedMs * dt * std::cos(mockHeading_ * kDeg) / kMetersPerDegLat;
@@ -235,6 +248,7 @@ void MotionData::step(double dt) {
         lon_ = mockLon_;
         alt_ = 5.0;
         heading_ = mockHeading_;
+        emit positionFix(lat_, lon_, clock_.elapsed());
     } else {
         posOk_ = posMock_ = false;
     }

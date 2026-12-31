@@ -52,6 +52,8 @@ class AppSettings : public QObject {
     /** メーターの針のなめらか表示を、メーターごとの設定に関係なくまとめて上書きする: 0 = 上書きしない(既定)/ 1 = すべてオン / 2 = すべてオフ */
     Q_PROPERTY(int gaugeSmoothingOverride READ gaugeSmoothingOverride WRITE setGaugeSmoothingOverride
                    NOTIFY gaugeSmoothingOverrideChanged)
+    /** 起動時のオープニングの種類: 0 = カットイン(既定)/ 1 = 空のドライブ / 2 = メーター / 3 = ナイトドライブ */
+    Q_PROPERTY(int openingStyle READ openingStyle WRITE setOpeningStyle NOTIFY openingStyleChanged)
     /** 起動時のオープニングの長さ: 0 = 標準(約 5 秒。既定)/ 1 = 短め(約 3 秒) */
     Q_PROPERTY(int openingLength READ openingLength WRITE setOpeningLength NOTIFY openingLengthChanged)
 
@@ -73,6 +75,9 @@ public:
     bool phoneNoticePopupEnabled() const { return phoneNoticePopupEnabled_; }
     int gaugeSmoothingOverride() const { return gaugeSmoothingOverride_; }
     void setGaugeSmoothingOverride(int mode);
+    int openingStyle() const { return openingStyle_; }
+    /** @brief オープニングの種類を変更して保存する(次の起動から)。 */
+    void setOpeningStyle(int style);
     int openingLength() const { return openingLength_; }
     /** @brief オープニングの長さを変更して保存する(次の起動から)。 */
     void setOpeningLength(int length);
@@ -109,6 +114,7 @@ signals:
     void powerModeChanged();
     void phoneNoticePopupEnabledChanged();
     void gaugeSmoothingOverrideChanged();
+    void openingStyleChanged();
     void openingLengthChanged();
     /** 別スレッドでのフォントの読み込みが終わった(files: 読んだファイル数、ms: かかった時間) */
     void fontLoadFinished(const QString &family, int files, qint64 ms);
@@ -152,6 +158,7 @@ private:
     QStringList fontFamilies_;
     QString numberFontFamily_;
     bool numberItalic_ = true;
+    int openingStyle_ = 0;
     int openingLength_ = 0;
     int powerMode_ = 0;
     QString powerModeStatus_;

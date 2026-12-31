@@ -1,5 +1,7 @@
 // 通知履歴パネル。ベルボタン(NotificationBell)で開閉する。Main.qml に 1 つだけ置く(全画面を覆い、外側タップで閉じる)。
 // 履歴に載るのは、ポップアップが操作されずに消えた通知だけ(NotificationManager を参照)。新しい順。
+// 注意・警告の状態(AlertRules)が出ている間は、いちばん上に「いま出ている注意・警告」を並べる(今の値つき。直ると消える)。
+// ベルの横の注意・警告のマークと同じ内容で、「すべて削除」では消えない。
 import QtQuick
 import OpenCruise
 
@@ -16,6 +18,19 @@ Item {
         case 3: return Theme.error
         default: return Theme.accent
         }
+    }
+
+    // いま出ている注意・警告の値を、開いている間だけ 0.5 秒ごとに書き換える
+    property int liveTick: 0
+    Timer {
+        interval: 500; repeat: true
+        running: notifications.historyOpen && AlertRules.activeList.length > 0
+        onTriggered: ++root.liveTick
+    }
+    // 開くたびに、いちばん上(いま出ている注意・警告)から見せる
+    Connections {
+        target: notifications
+        function onHistoryOpenChanged() { if (notifications.historyOpen) list.positionViewAtBeginning() }
     }
 
     // 外側は暗くして、タップで閉じる
@@ -82,6 +97,99 @@ Item {
             readonly property real timeFontSize: Math.max(14, Math.min(17, width * 0.032))
             readonly property real messageFontSize: Math.max(15, Math.min(19, width * 0.036))
 
+            // いま出ている注意・警告(履歴と一緒にスクロールする)
+            header: Column {
+                id: activeColumn
+                width: ListView.view.width
+                visible: AlertRules.activeList.length > 0
+                height: visible ? implicitHeight : 0
+                spacing: 10
+                bottomPadding: 10
+
+                Text {
+                    font.family: Theme.fontFamily
+                    text: "いま出ている注意・警告"
+                    color: Theme.textSecondary
+                    font.pixelSize: list.messageFontSize
+                    font.bold: true
+                }
+                Repeater {
+                    model: AlertRules.activeList
+                    Rectangle {
+                        id: activeItem
+                        required property var modelData
+                        readonly property color tone: modelData.level === "warn" ? Theme.error : Theme.warn
+                        width: activeColumn.width
+                        height: activeRow.implicitHeight + 24
+                        radius: Theme.radius
+                        color: Theme.mix(Theme.panel, tone, 0.14)     // 履歴と見分けられるように、地の色を付ける
+                        border.width: 2
+                        border.color: tone
+
+                        Row {
+                            id: activeRow
+                            x: 14; y: 12
+                            width: parent.width - 28
+                            spacing: 12
+                            MaterialIcon {
+                                anchors.verticalCenter: parent.verticalCenter
+                                name: "warning"
+                                size: 34
+                                color: activeItem.tone
+                            }
+                            Column {
+                                width: parent.width - 34 - 12
+                                spacing: 2
+                                Item {
+                                    width: parent.width
+                                    height: activeTitle.implicitHeight
+                                    Text {
+                                        id: activeTitle
+                                        anchors { left: parent.left; right: activeTime.left; rightMargin: 10 }
+                                        font.family: Theme.fontFamily
+                                        text: activeItem.modelData.title
+                                        color: Theme.textPrimary
+                                        font.pixelSize: list.titleFontSize
+                                        font.bold: true
+                                        wrapMode: Text.WordWrap
+                                        maximumLineCount: 2
+                                        elide: Text.ElideRight
+                                    }
+                                    Text {
+                                        id: activeTime
+                                        anchors { right: parent.right; baseline: activeTitle.baseline }
+                                        font.family: Theme.fontFamily
+                                        text: Qt.formatTime(new Date(activeItem.modelData.since), "HH:mm") + " から"
+                                        color: Theme.textSecondary
+                                        font.pixelSize: list.timeFontSize
+                                    }
+                                }
+                                Text {
+                                    font.family: Theme.fontFamily
+                                    width: parent.width
+                                    text: { root.liveTick; return AlertRules.liveText(activeItem.modelData.rule) }
+                                    visible: text !== ""
+                                    color: Theme.textPrimary
+                                    font.pixelSize: list.messageFontSize
+                                    wrapMode: Text.WordWrap
+                                    maximumLineCount: 4
+                                    elide: Text.ElideRight
+                                }
+                            }
+                        }
+                    }
+                }
+                Text {
+                    visible: notifications.history.count > 0
+                    topPadding: 6
+                    font.family: Theme.fontFamily
+                    text: "これまでの通知"
+                    color: Theme.textSecondary
+                    font.pixelSize: list.messageFontSize
+                    font.bold: true
+                }
+            }
+
             delegate: Rectangle {
                 width: ListView.view.width
                 height: row.implicitHeight + 24
@@ -142,7 +250,7 @@ Item {
 
         Text {
             anchors.centerIn: list
-            visible: notifications.history.count === 0
+            visible: notifications.history.count === 0 && AlertRules.activeList.length === 0
             font.family: Theme.fontFamily
             text: "通知はありません"
             color: Theme.textSecondary

@@ -17,6 +17,7 @@ Rectangle {
     signal openSettings()
     signal openVehicle()
     signal openCamera()
+    signal openRace()
     signal goHome()
     signal openAndroidAuto()
 
@@ -127,6 +128,7 @@ Rectangle {
         onOpenSettings: root.openSettings()
         onOpenVehicle: root.openVehicle()
         onOpenCamera: root.openCamera()
+        onOpenRace: root.openRace()
         onOpenAndroidAuto: root.openAndroidAuto()
         aaArea: aaWidgets
     }
@@ -607,7 +609,8 @@ Rectangle {
                 leftMargin: Theme.margin * 1.5; rightMargin: Theme.margin * 1.5
                 bottom: parent.bottom; bottomMargin: Theme.margin * 1.5 + sheet.cornerRadius
             }
-            readonly property real cellW: (width - 6 * Theme.margin) / 7
+            readonly property int extra: race.enabled ? 1 : 0   // 「レース」の分(初期画面のナビバーと同じ)
+            readonly property real cellW: (width - (6 + extra) * Theme.margin) / (7 + extra)
 
             LauncherTile {
                 x: 0; width: sheetButtons.cellW; height: sheetButtons.height; unit: root.sheetUnit
@@ -635,7 +638,7 @@ Rectangle {
                 onClicked: root.showMock("オーディオ操作")
             }
             LauncherTile {
-                x: 5 * (sheetButtons.cellW + Theme.margin); width: sheetButtons.cellW; height: sheetButtons.height; unit: root.sheetUnit
+                x: (5 + sheetButtons.extra) * (sheetButtons.cellW + Theme.margin); width: sheetButtons.cellW; height: sheetButtons.height; unit: root.sheetUnit
                 icon: "dashboard_customize"; title: "編集"
                 selected: root.showAa ? root.aaEditing : launcher.editing
                 // フルスクリーンでない Android Auto 画面なら、その画面のウィジェットと映像の場所を編集する。それ以外は初期画面で編集
@@ -657,7 +660,14 @@ Rectangle {
                 onClicked: { root.menuOpen = false; root.openCamera() }
             }
             LauncherTile {
-                x: 6 * (sheetButtons.cellW + Theme.margin); width: sheetButtons.cellW; height: sheetButtons.height; unit: root.sheetUnit
+                visible: race.enabled
+                x: 5 * (sheetButtons.cellW + Theme.margin); width: sheetButtons.cellW; height: sheetButtons.height; unit: root.sheetUnit
+                icon: "mdi:flag-checkered"; title: race.state === "idle" ? "レース" : "計測中"
+                selected: race.state !== "idle"
+                onClicked: { root.menuOpen = false; root.openRace() }
+            }
+            LauncherTile {
+                x: (6 + sheetButtons.extra) * (sheetButtons.cellW + Theme.margin); width: sheetButtons.cellW; height: sheetButtons.height; unit: root.sheetUnit
                 icon: "settings"; title: "設定"
                 onClicked: { root.menuOpen = false; root.openSettings() }
             }

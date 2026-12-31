@@ -43,6 +43,8 @@ Panel {   // テーマに合わせた面(押した・選んだときはアクセ
             color: Theme.textPrimary
             font.pixelSize: 22 * root.unit
             font.bold: true
+            fontSizeMode: Text.HorizontalFit   // ボタンが増えて細くなったときは、少し縮めて収める
+            minimumPixelSize: 11
             elide: Text.ElideRight
         }
     }

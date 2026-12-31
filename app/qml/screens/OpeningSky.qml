@@ -1,58 +1,20 @@
-// 起動画面のオープニング。黒の背景の中央にあるロゴ(BootLogo と同じ位置)から始まり、空が広がって、道を車が走り、
+// オープニング「空のドライブ」。黒の背景の中央にあるロゴから始まり、空が広がって、道を車が走り、
 // キャラクターが跳び出し、ロゴが左に出て終わる。終わったあとも、閉じられるまで最後の場面のまま小さく動き続ける。
-//
-//  - 動画ファイルではなく、画像を Animator で動かす。Animator は描画のスレッドで動くので、裏でメイン画面を作っていて
-//    画面のスレッドが止まっている間も、動きが止まらない(動画の再生と違い、デコードの負荷も無い)。
-//    そのため、動きの中では Animator 以外(PauseAnimation・ScriptAction・NumberAnimation など)を混ぜないこと。
-//    混ぜると、その並び全体が画面のスレッドで進むようになる。待ちは Wait(見えない部品を動かすだけの Animator)で作る。
-//    もう 1 つ、並びの途中から始まる OpacityAnimator は、画面のスレッドが止まっていると効かない(Qt 6 で確認)。
-//    出す・消すは大きさ(ScaleAnimator)で行い、濃さを変えるとき(空の背景)は、最初から動かして途中まで変わらない曲線にする
 //  - 長さは shortVersion で変える(標準 約 5 秒 / 短め 約 3 秒)。場面の順番は同じで、時刻だけが違う(times)
-//  - 音(systemSound の起動音「オープニング」)は、この時刻に合わせて作ってある(resources/sounds/opening/)。
-//    times を変えたら、音も作り直すこと
 //  - 背景は昼(空色)と夜(夜空)があり、night で切り替わる(途中で変わっても、なめらかに切り替える)
-//  - 画像は extras/ の絵をもとに、周りの余白を切って縮めたもの(resources/images/opening/)
+//  - 画像は extras/ の絵をもとに、周りの余白を切って縮めたもの(resources/images/opening/)。動きの作り方の決まりは OpeningBase
 import QtQuick
 import OpenCruise
 
-Item {
+OpeningBase {
     id: root
+    sources: [skyDay, skyNight, tachie, title, car]
+    statusColor: night ? "#dfe6ff" : "#3d5a94"
+    // 場面の時刻(ms。start() から)。burst: 空が広がる / road: 道と車 / jump: キャラクター / title: ロゴ
+    readonly property var times: shortVersion ? { burst: 250, road: 650, jump: 850, title: 1400 }
+                                              : { burst: 500, road: 1000, jump: 1850, title: 2650 }
 
-    property bool shortVersion: false
-    property bool night: false
-    // 画像がそろった(start() を呼んでよい)/ 画像を読めなかった(オープニングなしで進む)
-    readonly property bool ready: sources.every(i => i.status === Image.Ready)
-    readonly property bool failed: sources.some(i => i.status === Image.Error)
-    readonly property var sources: [skyDay, skyNight, tachie, title, car]
-    property bool running: false     // start() を呼んだ
-    property bool finished: false    // 最後の場面を出し終わった(または飛ばした)
-    signal ended()
-
-    // 場面の時刻(ms。start() から)。burst: 空が広がる / road: 道と車 / jump: キャラクター / title: ロゴ / end: 終わり
-    readonly property var times: shortVersion ? { burst: 250, road: 650, jump: 850, title: 1400, end: 3000 }
-                                              : { burst: 500, road: 1000, jump: 1850, title: 2650, end: 5000 }
-
-    function start() {
-        if (running) return
-        running = true
-        burstMove.start(); skyShow.start(); roadMove.start(); jumpMove.start(); titleMove.start()
-        for (let i = 0; i < stars.count; ++i) stars.itemAt(i).go()
-        endTimer.start()
-    }
-    // 飛ばす。終わったことにするだけで、動きはそのまま続ける(注意事項の画面がすぐ上に重なる。起動の待ちが残っていれば、
-    // 最後の場面まで動いて待つ)
-    function skip() {
-        if (finished) return
-        endTimer.stop()
-        finish()
-    }
-    function finish() { finished = true; ended() }
-    Timer { id: endTimer; interval: root.times.end; onTriggered: root.finish() }
-
-    readonly property real unit: Math.min(width / 1280, height / 720)
-    clip: true
-
-    // 動きの中の「待ち」(何も表示しない部品 clock を動かすだけ。ファイル先頭の説明)
+    // 動きの中の「待ち」(何も表示しない部品 clock を動かすだけ。OpeningBase の説明)
     Item { id: clock }
     component Wait: ScaleAnimator { target: clock; from: 0; to: 1 }
 
@@ -150,14 +112,13 @@ Item {
             readonly property real py: root.height * modelData.cy - height / 2
             readonly property real rad: modelData.a * Math.PI / 180
             readonly property int wait: (modelData.late ? root.times.title + 140 : root.times.burst + 60) + modelData.delay
-            function go() { fly.start() }
             width: Math.round(modelData.s * root.unit); height: width
             x: px; y: py
             scale: 0
             source: "../../resources/images/opening/" + modelData.kind + ".png"
             asynchronous: true; smooth: true; mipmap: true
             SequentialAnimation {
-                id: fly
+                running: root.running
                 Wait { duration: star.wait }
                 ParallelAnimation {
                     XAnimator { target: star; from: star.px; to: star.px + Math.cos(star.rad) * star.modelData.d * root.unit * 1.25; duration: 950; easing.type: Easing.OutCubic }
@@ -241,7 +202,7 @@ Item {
 
     // ==== 動き(どれも start() から。Animator と Wait だけで作る) ====
     ParallelAnimation {
-        id: burstMove
+        running: root.running
         SequentialAnimation {
             Wait { duration: root.times.burst - 200 }
             ScaleAnimator { target: firstLogo; from: 1; to: 0.88; duration: 200; easing.type: Easing.OutQuad }
@@ -264,18 +225,16 @@ Item {
             ScaleAnimator { target: wave3; from: 0; to: 1; duration: 420; easing.type: Easing.OutQuad }
         }
     }
-    // 円が広がりきるまで 0 のままで、そのあと 0.35 秒で背景の画像を出す(start() と同時に始める。ファイル先頭の説明)
+    // 円が広がりきるまで 0 のままで、そのあと 0.35 秒で背景の画像を出す(OpeningBase の lateCurve)
     OpacityAnimator {
-        id: skyShow
+        running: root.running
         target: sky; from: 0; to: 1
         duration: root.times.burst + 830
-        readonly property real hold: (root.times.burst + 480) / duration
-        readonly property real rest: 1 - hold
         easing.type: Easing.BezierSpline
-        easing.bezierCurve: [hold / 3, 0, hold * 2 / 3, 0, hold, 0, hold + rest / 3, 0.33, hold + rest * 2 / 3, 0.67, 1, 1]
+        easing.bezierCurve: root.lateCurve(root.times.burst + 480, 350)
     }
     ParallelAnimation {
-        id: roadMove
+        running: root.running
         SequentialAnimation {
             Wait { duration: root.times.road }
             XAnimator { target: road; from: -road.width * 1.05; to: 0; duration: 420; easing.type: Easing.OutCubic }
@@ -286,7 +245,7 @@ Item {
         }
     }
     ParallelAnimation {
-        id: jumpMove
+        running: root.running
         SequentialAnimation {
             Wait { duration: root.times.jump }
             YAnimator { target: tachieMove; from: root.height * 1.1; to: tachieMove.restY; duration: 620; easing.type: Easing.OutBack; easing.overshoot: 1.1 }
@@ -297,7 +256,7 @@ Item {
         }
     }
     ParallelAnimation {
-        id: titleMove
+        running: root.running
         SequentialAnimation {
             Wait { duration: root.times.title }
             ScaleAnimator { target: titleBox; from: 0; to: 1; duration: 560; easing.type: Easing.OutBack; easing.overshoot: 2.2 }

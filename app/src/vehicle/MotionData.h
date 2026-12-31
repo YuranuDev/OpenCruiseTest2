@@ -115,6 +115,18 @@ public:
     /** @brief 車から来た今の舵角を、まっすぐの位置として覚える(舵角が来ているときだけ)。 */
     Q_INVOKABLE bool centerSteering();
 
+    /** @brief 試験用のコース(レースモード)の上の位置。lat / lon は度、heading は度(北 = 0)、curvature は 1/m(右が正)。 */
+    struct MockPose { double lat = 0, lon = 0, heading = 0, curvature = 0; };
+    /**
+     * @brief 試験用のコースをダミーの車に走らせる口(レースモードが渡す)。step のたびに、進んだ距離 [m] を渡して位置を受け取る。
+     * false が返る間と、車速がダミーでない・本物の位置が来ているときは使わない。
+     */
+    void setMockPath(std::function<bool(double meters, MockPose &)> path) { mockPath_ = std::move(path); }
+    /** @brief 本物の位置が 1 度でも来たか(来たら、位置のダミーは使わない)。 */
+    bool realPositionSeen() const { return posAt_.isValid(); }
+    /** @brief positionFix の時刻と同じ時計の今 [ms]。 */
+    qint64 nowMs() const { return clock_.elapsed(); }
+
     /** @brief ハンドルの角度から曲率 [1/m] を求める(自転車モデル)。 */
     Q_INVOKABLE double curvatureForWheel(double wheelDeg) const;
     double wheelForCurvature(double curvature) const;
@@ -130,6 +142,8 @@ public slots:
 
 signals:
     void changed();
+    /** @brief 新しい位置が来た(ms は受け取った時刻。nowMs() の時計)。ラップの計測は、間をあけず来た時刻で計るためこちらを使う。 */
+    void positionFix(double latitude, double longitude, qint64 ms);
     void settingsChanged();
 
 private:
@@ -138,6 +152,7 @@ private:
     bool fresh(const QElapsedTimer &t, qint64 ms) const { return t.isValid() && t.elapsed() < ms; }
 
     std::function<bool(double &, bool &)> speedReader_;
+    std::function<bool(double, MockPose &)> mockPath_;
     QTimer timer_;
     QElapsedTimer clock_;
     qint64 lastMs_ = 0;

@@ -85,6 +85,7 @@ struct StudioLive {
     qint64 elapsedMs = -1;             // 録画の経過(録画していなければ -1)
     int lapNumber = 0;                 // 今のラップの番号(計っていなければ 0)
     qint64 lapMs = 0, lastLapMs = -1, bestLapMs = -1;
+    double lapDelta = qQNaN();         // ベストの周との差 [秒](レースモードで計っている間だけ。負 = 速い)
     bool posOk = false;
     double heading = 0;
     QList<QPointF> track;              // 出発点からの東・北 [m](古い順)
@@ -152,6 +153,10 @@ public:
         motion_.lapNumber = lapNumber;
         motion_.lastLapMs = lastLap;
         motion_.bestLapMs = bestLap;
+    }
+    void setLapDelta(double seconds) {
+        QMutexLocker lock(&mutex_);
+        motion_.lapDelta = seconds;
     }
     StudioLive live(const QString &itemId) const {
         QMutexLocker lock(&mutex_);

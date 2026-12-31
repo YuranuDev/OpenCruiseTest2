@@ -1,5 +1,5 @@
 // 設定「表示と操作 > 画面」: 画面の明るさ(brightnessController)、表示する画面・回転・画面の端のボタン(displaySettings)、
-//   起動時のオープニングの長さ(appSettings.openingLength)、
+//   起動時のオープニングの種類と長さ(appSettings.openingStyle / openingLength)、
 //   eglfs での操作する画面と外部モニターへのミラー(drmDisplay)。
 import QtQuick
 import OpenCruise
@@ -105,8 +105,20 @@ SettingsPage {
         icon: "movie"
 
         SettingsRow {
+            label: "オープニングの種類"
+            description: "起動時に出す映像です。次の起動から変わります。「メーター」と「ナイトドライブ」は、キャラクターの出ない落ち着いた映像です"
+            stacked: true
+
+            SettingsChoice {
+                model: ["カットイン", "空のドライブ", "メーター", "ナイトドライブ"]   // 番号は SplashScreen の並びと同じ
+                currentIndex: appSettings.openingStyle
+                onPicked: (index) => appSettings.openingStyle = index
+            }
+        }
+
+        SettingsRow {
             label: "オープニングの長さ"
-            description: "起動時のオープニングの長さです。次の起動から変わります。オープニングの途中で画面を押すと飛ばせます"
+            description: "次の起動から変わります。オープニングの途中で画面を押すと飛ばせます"
 
             SettingsChoice {
                 model: ["標準(約 5 秒)", "短め(約 3 秒)"]

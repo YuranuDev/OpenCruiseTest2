@@ -70,6 +70,7 @@
 #endif
 #include "vehicle/ReverseCamera.h"
 #include "camera/CameraStudio.h"
+#include "race/RaceMode.h"
 #include "audio/AudioSettings.h"
 #include "display/BrightnessController.h"
 #include "core/BootManager.h"
@@ -365,6 +366,20 @@ static int runApplication(int argc, char *argv[]) {
     cameraStudio.setMotion(&motion);
     QObject::connect(&reverseCamera, &opencruise::ReverseCamera::reverseChanged, &motion,
                      [&motion, &reverseCamera]() { motion.setReverse(reverseCamera.reverse()); });
+    // レースモード(試験的な機能。設定でオンにしたときだけ画面に出る)。ラップは、録画に重ねるタイマーにも出す
+    opencruise::RaceMode race(&motion, &can);
+    const auto raceLap = [&race, &cameraStudio]() {
+        const auto ms = [](double s) { return s > 0 ? qRound64(s * 1000) : qint64(-1); };
+        const QVariantList laps = race.laps();
+        cameraStudio.setRaceLap(race.state() != QLatin1String("idle"), race.lapNumber(), std::max<qint64>(0, ms(race.elapsed())),
+                                laps.isEmpty() ? -1 : ms(laps.first().toMap().value(QStringLiteral("time")).toDouble()), ms(race.bestTime()),
+                                race.hasDelta() ? race.delta() : qQNaN());
+    };
+    QObject::connect(&race, &opencruise::RaceMode::live, &cameraStudio, raceLap);
+    QObject::connect(&race, &opencruise::RaceMode::stateChanged, &cameraStudio, raceLap);
+    QObject::connect(&cameraStudio, &opencruise::CameraStudio::recordingChanged, &race, [&race, &cameraStudio]() {
+        if (cameraStudio.recording()) race.setVideoFile(cameraStudio.recordFile());
+    });
     {
         const QString family = appSettings.fontFamily();
         const qint64 ms = lapMs();
@@ -396,9 +411,6 @@ static int runApplication(int argc, char *argv[]) {
     // 音量(マップ音声・音楽音声・システム)と出力先の設定。AndroidAutoController より先に作る(寿命を app に合わせる)
     auto* audioSettings = new opencruise::AudioSettings(&app);
     opencruise::SystemSound systemSound(audioSettings); // 操作音・起動音(音量・出力先は「システム」の設定に従う)
-    systemSound.setOpeningShort(appSettings.openingLength() == 1);   // 起動音「オープニング」は、映像の長さに合わせる
-    QObject::connect(&appSettings, &opencruise::AppSettings::openingLengthChanged, &systemSound,
-                     [&]() { systemSound.setOpeningShort(appSettings.openingLength() == 1); });
     opencruise::BrightnessController brightnessController; // 画面の明るさ(バックライト or 暗幕。未対応環境でも動く)
     // カメラ画面: 録音のマイクと、再生の音の出口(音楽と同じ機器・音量)
     cameraStudio.setMicDevice([audioSettings]() { return audioSettings->alsaMicDevice(); });
@@ -519,6 +531,7 @@ static int runApplication(int argc, char *argv[]) {
     engine.rootContext()->setContextProperty(QStringLiteral("reverseCamera"), &reverseCamera);
     engine.rootContext()->setContextProperty(QStringLiteral("cameraStudio"), &cameraStudio);
     engine.rootContext()->setContextProperty(QStringLiteral("motion"), &motion);
+    engine.rootContext()->setContextProperty(QStringLiteral("race"), &race);
 
     engine.rootContext()->setContextProperty(QStringLiteral("audioSettings"), audioSettings);
     engine.rootContext()->setContextProperty(QStringLiteral("systemSound"), &systemSound);
@@ -587,6 +600,7 @@ static int runApplication(int argc, char *argv[]) {
 
     // 終了時は、接続層のスレッドを先に止めてから QML/ウィンドウを破棄する
     QObject::connect(&app, &QCoreApplication::aboutToQuit, androidAuto, &opencruise::AndroidAutoController::stop);
+    QObject::connect(&app, &QCoreApplication::aboutToQuit, &race, &opencruise::RaceMode::stop);   // 計測中なら、記録を残す
     // 外部モニターの表示を消してから終わる(Qt が DRM を閉じる前に)
     QObject::connect(&app, &QCoreApplication::aboutToQuit, &drmDisplay, &opencruise::DrmDisplay::stop);
 

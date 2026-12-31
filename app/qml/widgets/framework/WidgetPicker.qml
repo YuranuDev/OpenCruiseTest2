@@ -14,7 +14,9 @@ Item {
     property Item pages: null        // WidgetPages(空きが無いとき、ほかのページへ置く。Android Auto 画面では無し)
     property var cell: null          // 押した空きマス { col, row }。null なら最初の空き
     property bool open: false
-    property string genre: WidgetRegistry.genres[0].id
+    property var extraGenres: []     // この画面でだけ出すジャンル(加速計測。先頭に並べる)
+    readonly property var genres: extraGenres.concat(WidgetRegistry.genres)
+    property string genre: genres[0].id
     property bool confirmReset: false
     // 「車載連携」の一覧: "gauge"(メーター) / "graph"(グラフ)
     property string vehicleMode: "gauge"
@@ -147,10 +149,10 @@ Item {
                 id: tabs
                 anchors { bottom: parent.bottom; bottomMargin: 14 * root.unit; left: parent.left; right: parent.right }
                 spacing: Theme.margin * 0.6
-                readonly property real cellW: (width - spacing * (WidgetRegistry.genres.length - 1)) / WidgetRegistry.genres.length
+                readonly property real cellW: (width - spacing * (root.genres.length - 1)) / root.genres.length
 
                 Repeater {
-                    model: WidgetRegistry.genres
+                    model: root.genres
                     Rectangle {
                         required property var modelData
                         readonly property bool on: root.genre === modelData.id

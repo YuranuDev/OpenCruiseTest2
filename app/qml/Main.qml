@@ -835,6 +835,7 @@ ApplicationWindow {
             onOpenSettings: stack.push(settingsComponent)
             onOpenVehicle: stack.push(vehicleComponent)
             onOpenCamera: stack.push(cameraComponent)
+            onOpenRace: stack.push(raceComponent)
             onGoHome: window.showAa = false
             onOpenAndroidAuto: window.showAa = true
         }
@@ -852,6 +853,14 @@ ApplicationWindow {
     Component {
         id: cameraComponent
         CameraStudioScreen {
+            onBack: stack.pop()
+        }
+    }
+
+    // レースモード(試験的な機能。設定でオンにしたときだけ、メニューに出る)
+    Component {
+        id: raceComponent
+        RaceScreen {
             onBack: stack.pop()
         }
     }

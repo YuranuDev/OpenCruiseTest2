@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <limits>
 
 namespace opencruise {
 
@@ -304,7 +305,12 @@ void VehicleDataManager::driveControl(double dt, double &brakeDecel) {
     const double err = targetMs_ - speedMs_;
     const StyleParams &p = params();
 
-    if (launchHoldS_ > 0.0) {
+    if (mockForced_) {
+        // 試験用の走り: 目標の速さへ、強めのアクセルとブレーキでぴったり付いていく
+        if (targetMs_ < 0.1) brakeDecel = speedMs_ > 0.0 ? std::clamp(2.0 + speedMs_ * 0.25, 2.0, 6.0) : 1.2;
+        else if (err < -0.4) brakeDecel = std::clamp(-err * 2.5, 0.0, 6.5);
+        else wantThrottle = std::clamp(0.3 + err * 0.6, 0.0, 1.0);
+    } else if (launchHoldS_ > 0.0) {
         // 発進: ブレーキを離し、クリープで動き出してから(運転のしかたで変わる間をおいて)アクセルを踏む
         launchHoldS_ -= dt;
     } else if (phase_ == Phase::Stop) {
@@ -434,6 +440,15 @@ void VehicleDataManager::step(double dt) {
 
     // ---- 運転者 ----
     const Phase phaseBefore = phase_;
+    const double forced = mockTarget_ ? mockTarget_() : std::numeric_limits<double>::quiet_NaN();
+    mockForced_ = std::isfinite(forced);
+    if (mockForced_) {
+        phase_ = forced < 0.1 ? Phase::Stop : Phase::Cruise;
+        targetMs_ = std::max(0.0, forced);
+        maxThrottle_ = 1.0;
+        launchHoldS_ = 0.0;
+        phaseLeftS_ = 3.0;   // 終わったら、少ししていつもの走行パターンに戻る
+    }
     phaseLeftS_ -= dt;
     const bool reached = phase_ == Phase::Pull && speedMs_ >= targetMs_ - 0.5;
     if (phaseLeftS_ <= 0.0 || reached) {
@@ -446,7 +461,7 @@ void VehicleDataManager::step(double dt) {
             nextPhase();
         }
     }
-    if (phaseBefore == Phase::Stop && phase_ != Phase::Stop && speedMs_ < 0.5) {
+    if (!mockForced_ && phaseBefore == Phase::Stop && phase_ != Phase::Stop && speedMs_ < 0.5) {
         launchHoldS_ = params().launchHoldS;   // 停車からの発進
     }
     double brakeDecel = 0.0;

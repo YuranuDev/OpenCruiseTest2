@@ -530,6 +530,40 @@ QtObject {
     }
     function isActive(id) { const st = states[id]; return st !== undefined && st.active }
 
+    // 今出ている警告・注意(通知のベルの横のマークと、通知履歴パネルの一覧が読む)。組(groupOf。同じ計測値の警告と注意は 1 組)
+    // ごとに、いちばん高い段階のルールを 1 つだけ載せる(水温の警告が出ている間、同じ水温の注意は載せない)。
+    // 警告が先、注意が後。同じ段階なら新しいものが先。ポップアップ通知・音の設定には関係しない
+    //   { rule, level, title(ルールの見出し), icon, since(出た時刻 ms) }
+    readonly property var activeList: {
+        revision
+        stateRevision
+        const tops = {}
+        for (const r of rules) {
+            if (!r.enabled || !isActive(r.id)) continue
+            const g = groupOf(r)
+            if (!tops[g] || (tops[g].level !== "warn" && r.level === "warn")) tops[g] = r
+        }
+        const out = Object.keys(tops).map(g => ({ rule: tops[g], level: tops[g].level,
+                                                  title: tops[g].message !== "" ? tops[g].message : summary(tops[g], true),
+                                                  icon: sourceIcon(tops[g].conditions[0].source), since: states[tops[g].id].since }))
+        return out.sort((a, b) => (b.level === "warn" ? 1 : 0) - (a.level === "warn" ? 1 : 0) || b.since - a.since)
+    }
+    readonly property int activeWarnings: activeList.filter(a => a.level === "warn").length
+    readonly property int activeCautions: activeList.length - activeWarnings
+    // 一覧に出す、今の値と条件(「現在 109 ℃(水温 105 ℃ 以上)」)。故障コードは、コードと内容
+    function liveText(rule) {
+        for (const c of rule.conditions) {
+            if (c.op !== "on") continue
+            if (c.source === "dtcCurrent" || c.source === "mil") return ecu.dtcSummary("current")
+            if (c.source === "dtcPast") return ecu.dtcSummary("past")
+        }
+        const c = primaryNumber(rule)
+        const v = c ? readSource(c.source) : undefined
+        if (typeof v !== "number") return summary(rule, true)
+        const u = unitOf(rule, c.source)
+        return "現在 " + fmt(toShown(v, u), u.dec) + " " + u.label + "(" + summary(rule, true) + ")"
+    }
+
     property Timer ticker: Timer {
         interval: 200
         repeat: true

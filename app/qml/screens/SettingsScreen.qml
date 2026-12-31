@@ -4,7 +4,7 @@
 // 分類(groups)とジャンル(categories)の並び:
 //   表示と操作: 画面 / テーマ・背景 / ユーザー・文字
 //   音:         音量・出力先 / 効果音 / マイク
-//   車両:       車両データ / 警告・注意 / バックカメラ
+//   車両:       車両データ / 警告・注意 / バックカメラ / カメラ・録画 / レースモード(試験)
 //   スマホ連携: Android Auto / スマホ通知
 //   システム:   アップデート / ネットワーク / 初期セットアップ / 電源 / 描画 / システムの状態 / 情報
 // よく触るもの(画面・音量)を上に、めったに触らないもの(描画・情報)を下にする。
@@ -60,6 +60,7 @@ Rectangle {
         SettingsCategory { group: "vehicle"; icon: "warning";       title: "警告・注意";     description: "条件を決めて音・通知で知らせる";         page: SettingsPageAlerts {} },
         SettingsCategory { group: "vehicle"; icon: "videocam";      title: "バックカメラ";   description: "自動の切り替え・カメラ・映し方";         page: SettingsPageCamera {} },
         SettingsCategory { group: "vehicle"; icon: "movie";         title: "カメラ・録画";   description: "カメラ画面で録る動画の形式・保存先";     page: SettingsPageRecording {} },
+        SettingsCategory { group: "vehicle"; icon: "timer";         title: "レースモード(試験)"; description: "ラップ・加速の計測・シフトライト"; page: SettingsPageRace {} },
 
         SettingsCategory { group: "phone";   icon: "android";       title: "Android Auto";   description: "接続状態・ダミーデータ・映像・映像の配置";             page: SettingsPageAndroidAuto {} },
         SettingsCategory { group: "phone";   icon: "notifications"; title: "スマホ通知";     description: "通知のポップアップ";                     page: SettingsPageNotifications {} },

@@ -401,6 +401,10 @@ void OverlayPainter::paint(QPainter &p, const QRectF &r, const StudioItem &i, co
             const bool on = live.lapNumber > 0;
             text(p, QRectF(a.width() * 0.05, a.height() * 0.05, a.width() * 0.9, a.height() * 0.2), on ? QStringLiteral("LAP %1").arg(live.lapNumber) : QStringLiteral("LAP"),
                  a.height() * 0.17, i.accent, Qt::AlignLeft | Qt::AlignVCenter);
+            if (on && qIsFinite(live.lapDelta))   // ベストとの差(レースモード)。速ければ緑、遅ければ赤
+                text(p, QRectF(a.width() * 0.4, a.height() * 0.05, a.width() * 0.55, a.height() * 0.2),
+                     (live.lapDelta < 0 ? QStringLiteral("−") : QStringLiteral("+")) + QString::number(std::abs(live.lapDelta), 'f', 2), a.height() * 0.17,
+                     live.lapDelta < 0 ? QColor(0x3d, 0xdc, 0x84) : QColor(0xff, 0x6b, 0x6b), Qt::AlignRight | Qt::AlignVCenter);
             text(p, QRectF(a.width() * 0.05, a.height() * 0.24, a.width() * 0.9, a.height() * 0.4), timeText(on ? live.lapMs : -1, true), a.height() * 0.38, i.color, Qt::AlignCenter);
             text(p, QRectF(a.width() * 0.05, a.height() * 0.68, a.width() * 0.43, a.height() * 0.24), QStringLiteral("前 ") + timeText(live.lastLapMs, true), a.height() * 0.15,
                  QColor(225, 225, 225), Qt::AlignLeft | Qt::AlignVCenter);

@@ -15,6 +15,7 @@ Item {
     signal openSettings()
     signal openVehicle()
     signal openCamera()
+    signal openRace()
     signal openAndroidAuto()
 
     // 画面サイズに合わせた拡大率。1280x720 を基準に、800x480 でも収まるようにする
@@ -93,7 +94,7 @@ Item {
         else settingsDialog.show(entries[0].wid)
     }
 
-    // ---- 下部: ナビバー(大型ボタン 7 つ。左端はホーム=この画面) ----
+    // ---- 下部: ナビバー(大型ボタン 7 つ。レースモードを使う設定なら 8 つ。左端はホーム=この画面) ----
     Item {
         id: bar
         anchors {
@@ -106,7 +107,8 @@ Item {
         visible: opacity > 0
         enabled: !root.editing
         Behavior on opacity { NumberAnimation { duration: 160 } }
-        readonly property real cellW: (width - 6 * root.gap) / 7
+        readonly property int extra: race.enabled ? 1 : 0   // 「レース」の分、後ろのボタンをずらす
+        readonly property real cellW: (width - (6 + extra) * root.gap) / (7 + extra)
 
         LauncherTile {
             x: 0; width: bar.cellW; height: bar.height; unit: root.unit; selected: true
@@ -133,7 +135,7 @@ Item {
             onClicked: root.showMock("オーディオ操作")
         }
         LauncherTile {
-            x: 5 * (bar.cellW + root.gap); width: bar.cellW; height: bar.height; unit: root.unit
+            x: (5 + bar.extra) * (bar.cellW + root.gap); width: bar.cellW; height: bar.height; unit: root.unit
             // ウィジェットの編集モードに入る(ここに編集用のバーが出る。追加もそこから)
             icon: "dashboard_customize"; title: "編集"
             onClicked: root.setEditing(true)
@@ -150,8 +152,16 @@ Item {
             selected: cameraStudio.recording
             onClicked: { root.setEditing(false); root.openCamera() }
         }
+        // レースモード(試験的な機能。設定でオンにしたときだけ)
         LauncherTile {
-            x: 6 * (bar.cellW + root.gap); width: bar.cellW; height: bar.height; unit: root.unit
+            visible: race.enabled
+            x: 5 * (bar.cellW + root.gap); width: bar.cellW; height: bar.height; unit: root.unit
+            icon: "mdi:flag-checkered"; title: race.state === "idle" ? "レース" : "計測中"
+            selected: race.state !== "idle"
+            onClicked: { root.setEditing(false); root.openRace() }
+        }
+        LauncherTile {
+            x: (6 + bar.extra) * (bar.cellW + root.gap); width: bar.cellW; height: bar.height; unit: root.unit
             icon: "settings"; title: "設定"
             onClicked: { root.setEditing(false); root.openSettings() }
         }
