@@ -1,4 +1,4 @@
-// 車両画面(メニューの「車両」)。車両のデータ(VIN 車両信号・SEN 外付けセンサー・DIAG エンジン ECU の各ノード)を、
+// 車両画面(バーの「車両」)。車両のデータ(VIN 車両信号・SEN 外付けセンサー・DIAG エンジン ECU の各ノード)を、
 // データ元で分けずに 1 つの車両データとして見る(まとめるのは VehicleSignals)。値の横に小さく、どのノードから来た値かを出す。
 // 左に項目の一覧、右に選んだ項目の中身(設定画面と同じ形)。右の上には「車両 › 項目」と中身の例を出す。
 //   概要            車両の状態(異常の有無)・チェックランプと、主要な値のタイル
@@ -15,6 +15,8 @@ Rectangle {
     id: root
     color: "transparent"   // 背景は Main.qml の ThemeBackground
     signal back()
+    readonly property string screenId: "vehicle"
+    function openPage(id) { for (let i = 0; i < pages.length; ++i) if (pages[i].id === id) currentIndex = i }
 
     readonly property real unit: Theme.uiScale
     property int currentIndex: 0
@@ -134,10 +136,6 @@ Rectangle {
             color: Theme.textPrimary
             font.pixelSize: 38 * root.unit
             font.bold: true
-        }
-        NotificationBell {
-            anchors { right: parent.right; verticalCenter: parent.verticalCenter }
-            size: 68 * root.unit
         }
     }
 

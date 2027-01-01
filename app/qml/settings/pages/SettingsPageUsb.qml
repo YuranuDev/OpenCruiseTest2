@@ -1,4 +1,4 @@
-// 設定「表示と操作 > USB メモリから取り込み」: USB メモリの画像(背景・飾り)と効果音(操作音・起動音・警告音・注意音)を取り込む。
+// 設定「画面と見た目 > USB 取り込み」: USB メモリの画像(背景・飾り)と効果音(操作音・起動音・警告音・注意音)を取り込む。
 //   imageImporter(ui/ImageImporter)が USB メモリを探してコピーする。取り込みはコピーなので、元のファイルは消えない。
 //   USB メモリの中のフォルダ名で、取り込み先を自動で振り分けることもできる(backgrounds / decorations / click / start / alert / caution)。
 import QtQuick
@@ -56,6 +56,7 @@ SettingsPage {
         SettingsRow {
             id: pickRow
             label: grp.noun + "(" + grp.list.length + " 件)"
+            keepDescription: true
             description: page.selectedOf(grp.list).length + " 件を選んでいます"
             stacked: true
             Flow {

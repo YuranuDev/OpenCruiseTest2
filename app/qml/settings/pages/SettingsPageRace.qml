@@ -1,4 +1,4 @@
-// 設定「車両 > レースモード(試験)」: サーキット用のラップ計測・加速計測の画面を出すか、自動の録画、シフトライト。
+// 設定「カメラ・レース > レースモード」: サーキット用のラップ計測・加速計測の画面を出すか、自動の録画、シフトライト。
 import QtQuick
 import OpenCruise
 
@@ -8,7 +8,7 @@ SettingsPage {
         icon: "timer"
         SettingsRow {
             label: "レースモードを使う"
-            description: "下のメニューに「レース」を出します。ラップと区間のタイム、ベストとの差、コースの図、加速の計測ができます"
+            description: "「レース」の画面を使えるようにします(クイックパネルから開けます。バーにも並べられます)。ラップと区間のタイム、ベストとの差、コースの図、加速の計測ができます"
             SettingsSwitch { checked: race.enabled; onToggled: (value) => race.enabled = value }
         }
         SettingsNote { color: Theme.warn; text: "サーキットなど、閉鎖された場所だけで使ってください。公道では使わないでください。操作は、停車してから行ってください" }

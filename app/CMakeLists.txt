@@ -81,6 +81,7 @@ qt_add_executable(opencruise
     src/system/HardwareSetup.cpp
     src/androidauto/PhoneStatus.cpp
     src/ui/AlbumArtProvider.cpp
+    src/ui/UiSettings.cpp
     src/ui/WidgetStore.cpp
     src/androidauto/AndroidAutoController.cpp
     src/androidauto/AudioPlayer.cpp
@@ -90,7 +91,7 @@ qt_add_executable(opencruise
 
 set_source_files_properties(qml/theme/Theme.qml qml/widgets/framework/WidgetRegistry.qml qml/services/WarningAlarm.qml
     qml/services/AlertRules.qml qml/services/VehicleHistory.qml qml/services/VehicleSignals.qml qml/widgets/decoration/DecorationEffects.qml
-    qml/services/CameraStudioFeeder.qml
+    qml/services/CameraStudioFeeder.qml qml/services/QuickActions.qml qml/services/DrivingLock.qml
     PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
 
 qt_add_qml_module(opencruise
@@ -104,9 +105,9 @@ qt_add_qml_module(opencruise
     QML_FILES
         qml/Main.qml
         qml/theme/Theme.qml
-        qml/theme/BackgroundPicker.qml
         qml/screens/HomeScreen.qml
         qml/screens/SettingsScreen.qml
+        qml/screens/LookScreen.qml
         qml/screens/VehicleScreen.qml
         qml/screens/CameraStudioScreen.qml
         qml/screens/CameraStudioItemPanel.qml
@@ -134,6 +135,9 @@ qt_add_qml_module(opencruise
         qml/settings/SettingsCategory.qml
         qml/settings/SettingsCategoryButton.qml
         qml/settings/SettingsPage.qml
+        qml/settings/SettingsSearch.qml
+        qml/settings/SettingsReadings.js
+        qml/settings/pages/SettingsPageSafety.qml
         qml/settings/SettingsSection.qml
         qml/settings/SettingsRow.qml
         qml/settings/SettingsChoice.qml
@@ -177,10 +181,15 @@ qt_add_qml_module(opencruise
         qml/settings/pages/SettingsPageAbout.qml
         qml/components/StatCard.qml
         qml/components/SystemStatsStrip.qml
-        qml/components/ConnectionBadge.qml
         qml/osd/OsdBar.qml
         qml/osd/VolumeOsd.qml
-        qml/osd/SideButtonRail.qml
+        qml/osd/NavBar.qml
+        qml/widgets/framework/PageDots.qml
+        qml/osd/QuickPanel.qml
+        qml/osd/QuickTile.qml
+        qml/osd/LevelSlider.qml
+        qml/osd/ActionPicker.qml
+        qml/osd/DrivingCover.qml
         qml/osd/BrightnessOsd.qml
         qml/components/ActionButton.qml
         qml/components/Panel.qml
@@ -198,10 +207,11 @@ qt_add_qml_module(opencruise
         qml/components/LauncherTile.qml
         qml/osd/NotificationPopup.qml
         qml/osd/NotificationBell.qml
-        qml/osd/AlarmClearButton.qml
         qml/osd/NotificationHistoryPanel.qml
         qml/widgets/framework/WidgetRegistry.qml
         qml/services/WarningAlarm.qml
+        qml/services/QuickActions.qml
+        qml/services/DrivingLock.qml
         qml/services/AlertRules.qml
         qml/services/VehicleSignals.qml
         qml/services/VehicleHistory.qml

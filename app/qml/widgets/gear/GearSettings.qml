@@ -31,6 +31,7 @@ WidgetSettingsBase {
 
         SettingsRow {
             label: "ギアの取り方"
+            keepDescription: true
             description: (VehicleSignals.has("gear") ? "今は車両信号からギアが来ています。" : "今は車両信号からギアが来ていません(推定になります)。")
                          + "推定は、速度と回転数の比を「学習」で記録した値と比べます"
             stacked: true
@@ -102,6 +103,7 @@ WidgetSettingsBase {
                 required property int index
                 readonly property real r: Number(root.ratios[index]) || 0
                 label: (index + 1) + " 速"
+                keepDescription: true
                 description: r > 0 ? "記録: 1000 rpm あたり " + r.toFixed(1) + " km/h" : "まだ記録していません"
                 Row {
                     spacing: 12 * Theme.uiScale

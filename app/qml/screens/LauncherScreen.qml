@@ -1,7 +1,7 @@
-// 初期画面(ランチャー): 最上部にステータスバー(中央にウィジェットのページのタブ)、中央はウィジェット配置エリア
-// (ページごと。時計・あいさつもウィジェット)、下部にナビバー(大型ボタン 7 つ。Android Auto 画面へ移るボタンもここ)。
-// 運転中でも迷わないよう、操作は下部バーに集約する。未実装の機能は押すとモック通知を出す。
-// 飾りの画像(キャラなど): ページごとに、画面のどこにでも置ける(ステータスバー・ナビバーの上も)。
+// 初期画面: 画面いっぱいのウィジェット配置エリア(ページごと。時計・あいさつもウィジェット)と、いちばん下のページの点。
+// 画面を移るボタン・時刻・お知らせ・音量は、どの画面でも出ているバー(NavBar。Main.qml)にある。
+// 編集モードの間だけ、上に見出し(ページのタブ・完了)、下に編集用のバーを出す(その分、ウィジェットの場所は狭くなる)。
+// 飾りの画像(キャラなど): ページごとに、画面のどこにでも置ける。
 //  奥(ウィジェット・バーの後ろ)・パネル(ウィジェットのパネルの上、中身の下)・手前(ウィジェットの前。タッチは下へ通す)の 3 層。
 //  編集モードの「画像」で置き直す(DecorationEditor。選んだ画像の操作は下の DecorationPanel)。
 import QtQuick
@@ -10,26 +10,15 @@ import OpenCruise
 Item {
     id: root
 
-    // Android Auto の映像が出ている(=AA 画面へ戻れる)か
-    property bool aaAvailable: false
-    signal openSettings()
-    signal openVehicle()
-    signal openCamera()
-    signal openRace()
-    signal openAndroidAuto()
+    signal openLook()          // 見た目を変える画面(見本を見ながら変える)
 
     // 画面サイズに合わせた拡大率。1280x720 を基準に、800x480 でも収まるようにする
     readonly property real unit: Math.max(0.6, Math.min(width / 1280, height / 720))
     readonly property int gap: Theme.margin
 
-    // 未実装機能の押下時: 既存のポップアップ通知でモックであることを伝える
-    function showMock(name) {
-        notifications.show(name, "この機能はモックです(未実装)", 0, "construction")
-    }
-
     // ウィジェットの追加パネルを開く
     function openPicker() { picker.show(null) }
-    // ウィジェットの編集モード(ナビバーの「編集」で入り、右上の「完了」で出る。ナビバーの場所に編集用のバーが出る)
+    // ウィジェットの編集モード(「編集」で入り、右上の「完了」で出る。下に編集用のバーが出る)
     readonly property bool editing: editingOn
     property bool editingOn: false
     // 編集モードの対象。配置・飾り・テーマ・壁紙を分けて、操作を一列に詰め込まない
@@ -54,7 +43,7 @@ Item {
         }
     }
     function setEditPanel(mode) {
-        if (["widgets", "decor", "theme", "wallpaper"].indexOf(mode) < 0) return
+        if (["widgets", "decor"].indexOf(mode) < 0) return
         if (mode === "decor") widgetPages.decorationNight = editBar.editNight
         else if (editPanel === "decor") editBar.editNight = widgetPages.decorationNight
         editPanel = mode
@@ -94,80 +83,26 @@ Item {
         else settingsDialog.show(entries[0].wid)
     }
 
-    // ---- 下部: ナビバー(大型ボタン 7 つ。レースモードを使う設定なら 8 つ。左端はホーム=この画面) ----
+    // ---- 下: 編集用のバー(editBar)の場所。編集モードの間だけ使う ----
     Item {
         id: bar
         anchors {
             left: parent.left; right: parent.right; bottom: parent.bottom
             leftMargin: Theme.margin * 1.5; rightMargin: Theme.margin * 1.5; bottomMargin: Theme.margin * 1.5
         }
-        height: Math.max(76, parent.height * 0.15)
-        // 編集モードの間は、同じ場所に編集用のバー(editBar)を出す
-        opacity: root.editing ? 0 : 1
-        visible: opacity > 0
-        enabled: !root.editing
-        Behavior on opacity { NumberAnimation { duration: 160 } }
-        readonly property int extra: race.enabled ? 1 : 0   // 「レース」の分、後ろのボタンをずらす
-        readonly property real cellW: (width - (6 + extra) * root.gap) / (7 + extra)
-
-        LauncherTile {
-            x: 0; width: bar.cellW; height: bar.height; unit: root.unit; selected: true
-            icon: "home"; title: "ホーム"
-            onClicked: root.setEditing(false)
-        }
-        // Android Auto 画面へ(映像が出ている間だけ。出ていないときは薄く表示し、押すと理由を知らせる)
-        LauncherTile {
-            x: 1 * (bar.cellW + root.gap); width: bar.cellW; height: bar.height; unit: root.unit
-            icon: "mdi:android"; title: "Android Auto"
-            dimmed: !root.aaAvailable
-            onClicked: {
-                if (!root.aaAvailable) {
-                    notifications.show("Android Auto", "スマートフォンが接続されていません", 0, "mdi:android")
-                    return
-                }
-                root.setEditing(false)
-                root.openAndroidAuto()
-            }
-        }
-        LauncherTile {
-            x: 2 * (bar.cellW + root.gap); width: bar.cellW; height: bar.height; unit: root.unit
-            icon: "graphic_eq"; title: "オーディオ"
-            onClicked: root.showMock("オーディオ操作")
-        }
-        LauncherTile {
-            x: (5 + bar.extra) * (bar.cellW + root.gap); width: bar.cellW; height: bar.height; unit: root.unit
-            // ウィジェットの編集モードに入る(ここに編集用のバーが出る。追加もそこから)
-            icon: "dashboard_customize"; title: "編集"
-            onClicked: root.setEditing(true)
-        }
-        LauncherTile {
-            x: 3 * (bar.cellW + root.gap); width: bar.cellW; height: bar.height; unit: root.unit
-            icon: "directions_car"; title: "車両"
-            onClicked: { root.setEditing(false); root.openVehicle() }
-        }
-        // カメラ画面(カメラ・日時・車の値・文字を置いて録画。録画中は赤い点)
-        LauncherTile {
-            x: 4 * (bar.cellW + root.gap); width: bar.cellW; height: bar.height; unit: root.unit
-            icon: "videocam"; title: cameraStudio.recording ? "録画中" : "カメラ"
-            selected: cameraStudio.recording
-            onClicked: { root.setEditing(false); root.openCamera() }
-        }
-        // レースモード(試験的な機能。設定でオンにしたときだけ)
-        LauncherTile {
-            visible: race.enabled
-            x: 5 * (bar.cellW + root.gap); width: bar.cellW; height: bar.height; unit: root.unit
-            icon: "mdi:flag-checkered"; title: race.state === "idle" ? "レース" : "計測中"
-            selected: race.state !== "idle"
-            onClicked: { root.setEditing(false); root.openRace() }
-        }
-        LauncherTile {
-            x: (6 + bar.extra) * (bar.cellW + root.gap); width: bar.cellW; height: bar.height; unit: root.unit
-            icon: "settings"; title: "設定"
-            onClicked: { root.setEditing(false); root.openSettings() }
-        }
+        height: 104 * root.unit
+    }
+    // ページの点(ページが 2 つ以上のとき)
+    PageDots {
+        id: dots
+        anchors { left: parent.left; right: parent.right; bottom: parent.bottom }
+        height: visible ? 32 * root.unit : 0
+        visible: !root.editing && widgetPages.count > 1
+        pages: widgetPages
+        onMenuRequested: (index) => pageMenu.show(index)
     }
 
-    // ---- 最上部: ステータスバー(左に接続状態のアイコン、中央にページのタブ、右に補助ボタン) ----
+    // ---- 上: 編集モードの見出し(左に見出し、中央にページのタブ、右に「完了」) ----
     Item {
         id: topBar
         anchors {
@@ -175,20 +110,14 @@ Item {
             topMargin: Theme.margin * 1.5; leftMargin: Theme.margin * 1.5; rightMargin: Theme.margin * 1.5
         }
         height: 52
+        visible: root.editing
         // 画像を置き直している間は、ページのタブと「完了」を画像の操作の層より上にする
-        z: root.editing ? 17 : 0
+        z: 17
 
-        // Android Auto の接続状態(アイコン)
-        ConnectionBadge {
-            anchors { left: parent.left; verticalCenter: parent.verticalCenter }
-            size: parent.height
-            visible: !root.editing
-        }
         // 編集モードの見出し(左。中央にそろえるため、幅は右のボタンと同じところまで)
         Row {
             anchors { left: parent.left; verticalCenter: parent.verticalCenter }
             spacing: 8 * root.unit
-            visible: root.editing
             MaterialIcon { anchors.verticalCenter: parent.verticalCenter; name: "edit"; size: 28; color: Theme.accent }
             Text {
                 anchors.verticalCenter: parent.verticalCenter
@@ -202,8 +131,8 @@ Item {
 
         // ウィジェットのページのタブ(画面の中央。右のボタンと同じ幅を左にも空けて、中央にそろえる)
         PageBar {
-            // 編集モードの間もそのまま使える(ページを切り替えながら編集する)
-            readonly property real side: Math.max(rightButtons.visible ? rightButtons.width : 0, root.editing ? doneButton.width : 0) + Theme.margin
+            // ページを切り替えながら編集できる
+            readonly property real side: doneButton.width + Theme.margin
             anchors { left: parent.left; right: parent.right; verticalCenter: parent.verticalCenter
                       leftMargin: side; rightMargin: side }
             height: parent.height - 4
@@ -211,19 +140,9 @@ Item {
             onMenuRequested: (index) => pageMenu.show(index)
         }
 
-        // 補助操作(通知・警告の解除)は控えめに右上へ(Android Auto 画面へは下のナビバーから)
-        Row {
-            id: rightButtons
-            anchors { right: parent.right; verticalCenter: parent.verticalCenter }
-            spacing: 12
-            visible: !root.editing
-            NotificationBell { }
-            AlarmClearButton { }   // 鳴っている警告をまとめて解除(右端)
-        }
         EditDoneButton {
             id: doneButton
             anchors { right: parent.right; verticalCenter: parent.verticalCenter }
-            visible: root.editing
             onClicked: root.setEditing(false)
         }
     }
@@ -232,9 +151,9 @@ Item {
     Item {
         id: main
         anchors {
-            top: topBar.bottom; left: parent.left; right: parent.right; bottom: bar.top
-            leftMargin: Theme.margin * 1.5; rightMargin: Theme.margin * 1.5
-            topMargin: Theme.margin; bottomMargin: Theme.margin
+            top: root.editing ? topBar.bottom : parent.top; left: parent.left; right: parent.right; bottom: root.editing ? bar.top : dots.top
+            leftMargin: Theme.margin; rightMargin: Theme.margin
+            topMargin: Theme.margin; bottomMargin: root.editing || !dots.visible ? Theme.margin : 0
         }
 
         WidgetPages {
@@ -269,7 +188,7 @@ Item {
         handleBottom: decorStore.selectedId !== "" ? bar.y - 6 : root.height
         tagTop: topBar.y + topBar.height
     }
-    // ---- 編集モードのバー(ナビバーの場所。ウィジェットには重ならない) ----
+    // ---- 編集モードのバー(ウィジェットには重ならない) ----
     WidgetEditBar {
         id: editBar
         z: 17
@@ -292,13 +211,14 @@ Item {
         panelMode: root.editPanel
         onPanelModeRequested: (mode) => root.setEditPanel(mode)
         onAddDecorRequested: decorPicker.show()
+        onLookRequested: root.openLook()
         canUndo: decorStore.canUndo
         onUndoRequested: decorStore.undo()
         onAddRequested: root.openPicker()
         onSettingsRequested: (entries) => root.openSettingsFor(entries)
     }
 
-    // 選んだ画像の操作(ナビバーの場所に重ねる)
+    // 選んだ画像の操作(編集用のバーに重ねる)
     DecorationPanel {
         z: 18
         x: bar.x

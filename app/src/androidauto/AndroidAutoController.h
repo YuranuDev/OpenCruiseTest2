@@ -58,7 +58,7 @@ class AndroidAutoController : public QObject {
     Q_PROPERTY(int resolutionIndex READ resolutionIndex WRITE setResolutionIndex NOTIFY settingsChanged)
     /** フレームレート (30 / 60)。変更時の挙動は resolutionIndex と同じ */
     Q_PROPERTY(int fps READ fps WRITE setFps NOTIFY settingsChanged)
-    /** 互換用プロパティ。昼夜はモックのヘッドライトで自動判定するため常に 2(自動) */
+    /** 昼夜の選び方: 0 = いつも昼 / 1 = いつも夜 / 2 = ヘッドライトに合わせる(既定)。アプリと Android Auto の両方に効く。保存する */
     Q_PROPERTY(int themeMode READ themeMode WRITE setThemeMode NOTIFY themeChanged)
     /** 現在実際に夜として表示しているか(モックのヘッドライト ON に連動) */
     Q_PROPERTY(bool nightActive READ nightActive NOTIFY themeChanged)
@@ -127,7 +127,7 @@ public:
     bool fullscreenOnStream() const { return fullscreenOnStream_; }
     bool mockVehicleData() const { return mockVehicleData_; }
     QVariantList mockVehicleItems() const { return mockVehicleItems_; }
-    int themeMode() const { return 2; }
+    int themeMode() const { return themeMode_; }
     bool nightActive() const { return nightActive_; }
     int accentIndex() const { return accentIndex_; }
     QString accentCustom() const { return accentCustom_; }
@@ -287,6 +287,7 @@ private:
     QTimer accentSaveTimer_;    ///< 色をなぞっている間に何度も保存しないよう、止まってから保存する
     void saveAccentCustom();
     bool nightActive_ = false;
+    int themeMode_ = 2;   ///< 0: いつも昼 / 1: いつも夜 / 2: ライトに合わせる
     bool restarting_ = false;       ///< 非同期の再起動中(UI スレッドでのみ触る)
     std::thread restartThread_;     ///< 再起動中の停止処理スレッド
 

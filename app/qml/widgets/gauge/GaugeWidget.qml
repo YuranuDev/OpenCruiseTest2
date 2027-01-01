@@ -13,7 +13,7 @@
 //  - 2×2 などの小さいサイズ(短辺 2 マス以下)は小型表示(compact)。名前と数値を少し大きめにする
 //  - 円形ではない見た目(altLook): 数値+推移(trend) / センター基準(center) / シフトライト(shift) / タンク(tank) /
 //    分布(histogram)。描くのは GaugeAltView(このメーターの値・範囲・警告の状態をそのまま使う)。表示方式は使わない
-// 警告・注意は、メーターとは別の AlertRules(設定 > 警告・注意 のルール)が判定し、音・通知も AlertRules が出す
+// 警告・注意は、メーターとは別の AlertRules(設定 > 車両 > 警告・注意 のルール)が判定し、音・通知も AlertRules が出す
 // (メーターが無くても動く)。メーターは、同じ計測値のルールの範囲を目盛りの帯に描き、出ている間の状態を表示するだけ:
 //   警告: 針・出っ張り・中心円・数値が赤になり、名前の横のアイコンが警告マークになって点滅し、メッセージの帯が重なる
 //   注意: 目盛りの注意の帯を光らせて点滅させ、数値・名前を黄色にする(針・中心円の色は変えない)
@@ -77,7 +77,7 @@ WidgetBase {
     readonly property color dialLine: lightFace ? "#b7aa90" : blackFace ? "#4a4f58" : Theme.panelBorder
     readonly property real minV: toShown(config.min)
     readonly property real maxV: Math.max(toShown(config.max), minV + 0.1)
-    // 警告・注意は AlertRules(設定 > 警告・注意)のルールが決める。このメーターは、同じ計測値のルールの範囲(目盛りの帯)と
+    // 警告・注意は AlertRules(設定 > 車両 > 警告・注意)のルールが決める。このメーターは、同じ計測値のルールの範囲(目盛りの帯)と
     // 状態(色・点滅・帯のメッセージ・警告音の消音)を出すだけ。config.showAlerts が false なら出さない
     readonly property bool alertsShown: config.showAlerts !== false
     // 今出ている、いちばん高い段階のルール(無ければ null)

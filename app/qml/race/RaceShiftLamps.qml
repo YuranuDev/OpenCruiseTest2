@@ -1,5 +1,5 @@
 // シフトライト: 回転数が上がるにつれて外側から内側へ点き、全部点いたら点滅する(レース車のステアリングと同じ並び)。
-// 点き始めと全部点く回転数は、設定 > 車両 > レースモード(試験)(race.shiftFrom / shiftTo)。
+// 点き始めと全部点く回転数は、設定 > カメラ・レース > レースモード(race.shiftFrom / shiftTo)。
 import QtQuick
 import OpenCruise
 

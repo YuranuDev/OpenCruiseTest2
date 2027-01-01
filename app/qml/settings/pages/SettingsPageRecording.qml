@@ -1,4 +1,4 @@
-// 設定「車両 > カメラ・録画」: カメラ画面(CameraStudioScreen)で録る動画の形式と、保存先。
+// 設定「カメラ・レース > カメラ・録画」: カメラ画面(CameraStudioScreen)で録る動画の形式と、保存先。
 // カメラ 1 台ずつの解像度・fps は、カメラ画面で置いたカメラを選んで決める(ここは録画する動画の形式)。
 import QtQuick
 import OpenCruise
@@ -120,6 +120,7 @@ SettingsPage {
         }
         SettingsRow {
             label: "地点を通ったらラップを区切る"
+            keepDescription: true
             description: cameraStudio.lapPointSet ? "カメラ画面で決めた地点を通るたびに、ラップを区切ります" : "カメラ画面で「タイマー(ラップ)」を置き、その設定で地点を決めると使えます"
             SettingsSwitch {
                 checked: cameraStudio.lapAuto

@@ -1,31 +1,24 @@
-// 設定「表示と操作 > テーマ・背景」。編集モードに集約したテーマ編集への入口。
+// 設定「画面と見た目 > 見た目」。見本を見ながら変える画面(LookScreen)への入口。
 import QtQuick
 import OpenCruise
 
 SettingsPage {
-    id: page
-
     SettingsSection {
-        title: "テーマ・壁紙の編集"
+        title: "見た目"
         icon: "palette"
 
-        SettingsNote {
-            text: "昼夜別のテーマ、アクセント色、壁紙、飾りは編集モードにまとめました。"
-                  + "設定画面を開いている時間帯に関係なく、昼用・夜用を選んで編集できます。"
-        }
-
         SettingsRow {
-            label: "テーマと壁紙を編集"
-            description: "ホーム画面の編集モードを開き、上部の「テーマ」「壁紙」から変更します"
+            label: "見本を見ながら変える"
+            keepDescription: true
+            description: "ホーム画面の見本を見ながら、背景・テーマと色・メーター・文字・バーを、昼用と夜用で変えられます"
             ActionButton {
-                text: "編集モードを開く"
+                text: "開く"
                 selected: true
-                onClicked: page.openThemeEditorRequested()
+                onClicked: QuickActions.run("look")
             }
         }
-
-        SettingsNote {
-            text: "昼夜の切り替えはモックのヘッドライトに連動します。ライトの ON / OFF は 設定 > 車両 > 車両データ で変更できます。"
-        }
+        SettingsInfoRow { label: "昼のテーマ"; value: themeSettings.dayProfile.style === "classic" ? "クラシック" : "シンプル" }
+        SettingsInfoRow { label: "夜のテーマ"; value: themeSettings.nightProfile.style === "classic" ? "クラシック" : "シンプル" }
+        SettingsNote { text: "ウィジェットの配置と飾りの画像は、ホームの「編集」で変えます。" }
     }
 }

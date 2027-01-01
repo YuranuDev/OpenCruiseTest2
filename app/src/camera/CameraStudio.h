@@ -3,7 +3,7 @@
  * @brief カメラ画面(OBS のように、カメラ・日時・車の値・文字を 1 枚の画面に置いて録画する)。
  *
  * QML へは context property `cameraStudio` として公開する。画面は CameraStudioScreen.qml、設定は
- * 設定 > カメラ・録画(SettingsPageRecording.qml)。
+ * 設定 > カメラ・レース > カメラ・録画(SettingsPageRecording.qml)。
  *
  * シーン(sceneJson): 置いた物の一覧(StudioScene.h の StudioItem。JSON の配列)。名前を付けて複数持てる(sceneList / currentScene)。
  *   sceneJson は今のシーンの中身。録画中に切り替えると、続きの映像がそのシーンになる。QSettings の studio/scenes に保存する

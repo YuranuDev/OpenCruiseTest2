@@ -464,7 +464,7 @@ SettingsPage {
                         soundDescription: "このルールだけで鳴らす音を選びます。「設定どおり」は 設定 > 音 > 効果音 で選んだ" + (isWarn ? "警告音" : "注意音")
                                           + "です。選ぶと試しに鳴らします。"
                                           + (isWarn ? "警告が同時にいくつか出ているときは、いちばん新しい警告の音で鳴ります。" : "")
-                                          + "自分の WAV は 設定 > 表示と操作 > USB メモリから取り込み で追加できます"
+                                          + "自分の WAV は 設定 > 画面と見た目 > USB 取り込み で追加できます"
                         onEdit: (key, value) => page.editRuleSound(rule, key, value)
                     }
                     SettingsRow {

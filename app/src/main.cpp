@@ -89,6 +89,7 @@
 #include "notification/NotificationManager.h"
 #include "androidauto/PhoneStatus.h"
 #include "ui/AlbumArtProvider.h"
+#include "ui/UiSettings.h"
 #include "ui/WidgetStore.h"
 #include "audio/SystemSound.h"
 
@@ -331,6 +332,7 @@ static int runApplication(int argc, char *argv[]) {
     opencruise::NotificationManager notifications;
     opencruise::PhoneStatus phoneStatus;   // スマホのバッテリー・電波・通知(ウィジェット「スマホ状態」「スマホ通知」が読む)
     opencruise::WidgetStore widgetStore;   // ウィジェットの配置・設定の保存先
+    opencruise::UiSettings uiSettings;     // バーなどに並べるボタン・走行中の安全装置
     opencruise::BootManager boot; // 起動(オープニング)画面の待ち管理。外部機器の接続待ちなどもここへ登録する
 
     // ---- 起動の段階(起動画面に一覧で出し、どこまで進んだか分かるようにする) ----
@@ -461,7 +463,7 @@ static int runApplication(int argc, char *argv[]) {
     opencruise::ShutdownManager shutdownManager;
     // アプリの更新(USB メモリ・ネット)と Wi-Fi(設定 > システム > アップデート / ネットワーク)。QML より長生きさせるため engine より先に作る
     opencruise::UpdateManager updater;
-    // USB メモリなどの画像・効果音を、背景・飾り・効果音のフォルダへ取り込む(設定 > 表示と操作 > USB メモリと画像)。
+    // USB メモリなどの画像・効果音を、背景・飾り・効果音のフォルダへ取り込む(設定 > 画面と見た目 > USB 取り込み)。
     // 取り込んだら、画像は ThemeSettings、効果音は SystemSound の一覧を読み直す。
     // コピー中は更新の開始・再起動を止める(QML 側)。themeSettings・systemSound より後に作るので、先に壊れることはない
     opencruise::ImageImporter imageImporter(themeSettings.backgroundFolder(), themeSettings.decorationFolder(),
@@ -524,6 +526,7 @@ static int runApplication(int argc, char *argv[]) {
     // ジャケット画像(image://albumart/...)。エンジンが所有して破棄する
     engine.addImageProvider(QStringLiteral("albumart"), new opencruise::AlbumArtProvider(&phoneStatus));
     engine.rootContext()->setContextProperty(QStringLiteral("widgetStore"), &widgetStore);
+    engine.rootContext()->setContextProperty(QStringLiteral("uiSettings"), &uiSettings);
     engine.rootContext()->setContextProperty(QStringLiteral("boot"), &boot);
     engine.rootContext()->setContextProperty(QStringLiteral("androidAuto"), androidAuto);
     engine.rootContext()->setContextProperty(QStringLiteral("appSettings"), &appSettings);

@@ -1,4 +1,4 @@
-// レースモード(試験的な機能。設定 > 車両 > レースモード(試験)でオンにすると、メニューに「レース」が出る)。
+// レースモード(試験的な機能。設定 > カメラ・レース > レースモードでオンにすると、「レース」をボタンに選べる)。
 //  上: 戻る・画面の切り替え(タイマー / カメラ / 加速計測)・記録・計測の開始 / 終了(加速計測では、試験走行・ウィジェットの編集)。その上にシフトライト
 //  タイマー(RaceTimerView)とカメラ(RaceCameraView)は同じ計測を違う見せ方で出す。加速計測(RaceRangeView)は別の計測
 // 計測は C++ の race(RaceMode)が行い、画面を閉じても続く。自動の録画は、カメラ画面の録画(cameraStudio)を「レース」のシーンで使う。
@@ -9,6 +9,7 @@ Rectangle {
     id: root
     color: "transparent"   // 背景は Main.qml の ThemeBackground
     signal back()
+    readonly property string screenId: "race"
 
     readonly property real u: Theme.uiScale
     property int tab: 0               // 0 = タイマー / 1 = カメラ / 2 = 加速計測

@@ -120,6 +120,7 @@ Item {
                 SettingsRow {
                     visible: hardwareSetup.available
                     label: "機器を調べ直す"
+                    keepDescription: true
                     description: "USB の機器をつなぎ直したときなど"
                     ActionButton { text: hardwareSetup.busy ? "調べています…" : "調べる"; onClicked: hardwareSetup.rescan() }
                 }
@@ -139,6 +140,7 @@ Item {
                 SettingsRow {
                     visible: hardwareSetup.canTest
                     label: "テスト"
+                    keepDescription: true
                     description: audioSettings.headphonePlugged === 1 ? "ヘッドホンが挿さっています" : "左右から正しく聞こえるか確かめます"
                     Row {
                         spacing: 12 * root.unit
@@ -157,6 +159,7 @@ Item {
                 }
                 SettingsRow {
                     label: "聞こえないときは、出力先を選ぶ"
+                    keepDescription: true
                     description: "マップ・音楽・システムの音をまとめて変えます。別々にするときは、あとで 設定 > 音 > 音量・出力先 で選べます"
                     stacked: true
                     SettingsDeviceList {
@@ -178,6 +181,7 @@ Item {
 
                 SettingsRow {
                     label: "テスト"
+                    keepDescription: true
                     description: hardwareSetup.micError !== "" ? hardwareSetup.micError
                                  : hardwareSetup.micTesting ? "話すと、右のバーが動きます(録音は残しません)"
                                  : hardwareSetup.micPeak > 0.25 ? "音が入っていました" : "話して、入力を確かめます"
@@ -228,6 +232,7 @@ Item {
                 icon: "brightness_medium"
                 SettingsRow {
                     label: "昼"
+                    keepDescription: true
                     description: brightnessController.nightMode ? "昼の表示になったときの明るさ" : "今の画面にすぐ反映します"
                     SettingsSlider {
                         from: brightnessController.minimum
@@ -238,6 +243,7 @@ Item {
                 }
                 SettingsRow {
                     label: "夜"
+                    keepDescription: true
                     description: brightnessController.nightMode ? "今の画面にすぐ反映します" : "ライトを点けて夜の表示になったときの明るさ"
                     SettingsSlider {
                         from: brightnessController.minimum
@@ -252,7 +258,8 @@ Item {
                 icon: "palette"
                 SettingsRow {
                     label: "テーマ"
-                    description: "昼と夜の両方に使います。色・壁紙は、あとで編集モード(設定 > 表示と操作 > テーマ・背景)で細かく変えられます"
+                    keepDescription: true
+                    description: "昼と夜の両方に使います。色・壁紙は、あとで 設定 > 画面と見た目 > 見た目 で細かく変えられます"
                     stacked: true
                     SettingsChoice {
                         model: ["シンプル", "クラシック"]

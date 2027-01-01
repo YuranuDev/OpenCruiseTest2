@@ -18,8 +18,8 @@ Rectangle {
     readonly property int index: { for (let i = 0; i < files.length; ++i) if (files[i].path === path) return i; return -1 }
     readonly property var entry: index >= 0 ? files[index] : null
     readonly property bool photo: entry !== null && entry.photo
-    // 走行中か(本物の車速が分かるときだけ)
-    readonly property bool driving: motion.speedAvailable && !motion.speedMock && motion.speedKmh >= 5
+    // 走行中は映さない(安全装置。設定で切れる)
+    readonly property bool driving: DrivingLock.locked
     property bool showData: true
     property real dragging: -1        // つまみを動かしている間の位置 [秒](動かしていなければ -1)
 

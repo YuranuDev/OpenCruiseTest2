@@ -1,4 +1,5 @@
-// アプリのルート。メイン画面と設定画面を StackView で切り替える。
+// アプリのルート。メイン画面とほかの画面を StackView で切り替える。画面を移るボタンは、どの画面でも出ているバー(NavBar)にあり、
+// 移り方はすべて openScreen() / handleAction() にまとめている(QuickActions の requested を受ける)。
 import QtQuick
 import QtQuick.Controls
 import OpenCruise
@@ -10,10 +11,10 @@ ApplicationWindow {
     visible: true
     // アプリのテーマ(昼夜・アクセント色)を Theme へ反映する。Theme 側で補間アニメーションされる
     // (切り替えは themeSnap が受け持つ: 切り替え前の画面を画像にして重ね、テーマを一度で変えてから画像を薄くする)
-    // 編集モードのテーマ・壁紙・飾りでは選択側を一時プレビューし、ウィジェット編集へ戻るとライト連動へ戻す。
+    // 見た目を変える画面と、編集モードの飾りでは、選んだ側(昼 / 夜)を一時的に映し、閉じると実際の昼夜へ戻す。
     readonly property bool wantNight: androidAuto.nightActive
-    readonly property bool themePreviewActive: stack.currentItem && stack.currentItem.themePreviewActive === true
-    readonly property bool displayNight: themePreviewActive ? stack.currentItem.themePreviewNight : wantNight
+    readonly property Item previewItem: lookLoader.item ? lookLoader.item : stack.currentItem && stack.currentItem.themePreviewActive === true ? stack.currentItem : null
+    readonly property bool displayNight: previewItem ? previewItem.themePreviewNight : wantNight
     readonly property int wantAccent: displayNight ? themeSettings.nightProfile.accentIndex : themeSettings.dayProfile.accentIndex
     readonly property string wantAccentCustom: displayNight ? themeSettings.nightProfile.accentCustom : themeSettings.dayProfile.accentCustom
     readonly property string wantStyle: displayNight ? themeSettings.nightProfile.style : themeSettings.dayProfile.style
@@ -92,35 +93,88 @@ ApplicationWindow {
         }
     }
 
-    // 下から出るメニュー(シート)を開閉する。設定画面などを開いているときは、メイン画面へ戻ってから開く
+    // ---- 画面の移り方 ----
+    // クイックパネル・バーを使える状態か(起動画面・初期セットアップ・終了の画面などの間は使えない)
+    readonly property bool uiReady: !boot.active && splash.openingDone && !splash.noticeShowing && !exitConfirmation.opened
+                                    && !setupShown && shutdownManager.state === "idle"
+    readonly property Item home: homeLoader.item
+    // 今の画面(QuickActions の id。バーの選んだ色に使う)
+    readonly property string screenId: lookLoader.item ? "look" : stack.depth > 1 || stack.currentItem !== home
+                                       ? (stack.currentItem && stack.currentItem.screenId ? stack.currentItem.screenId : "") : showAa ? "androidAuto" : "home"
     function toggleMenu() {
-        if (boot.active || !splash.openingDone || splash.noticeShowing || exitConfirmation.opened || setupShown || shutdownManager.state !== "idle") return
-        if (stack.depth > 1) {
-            stack.pop(null)
-            if (stack.currentItem) stack.currentItem.menuOpen = true
-            return
+        if (!uiReady && !quickPanel.open) return
+        quickPanel.toggle()
+    }
+    // メイン画面へ戻る(--open-settings 起動などで、まだ作っていなければ作る)
+    function goMain() {
+        closeLook()
+        if (home) { if (stack.currentItem !== home) stack.pop(home) }
+        else { if (stack.depth > 0) stack.clear(StackView.Immediate); homeLoader.create() }
+    }
+    // ほかの画面を開く。すでにほかの画面にいるなら、それと入れ替える(重ねない。「戻る」はいつもメイン画面へ)
+    function openScreen(id, component, properties) {
+        closeLook()
+        if (home) home.stopEditing()
+        if (stack.currentItem && stack.currentItem.screenId === id) return stack.currentItem
+        if (stack.currentItem && stack.currentItem !== home) return stack.replace(stack.currentItem, component, properties || {})
+        return stack.push(component, properties || {})
+    }
+    function openSettings(page) {
+        const screen = openScreen("settings", settingsComponent)
+        if (!screen) return
+        if (page) screen.openPage(page)
+        else screen.mode = "front"
+    }
+    // 見た目を変える画面: ホーム画面を見本に使うので、ホームへ戻ってから、その上に重ねる
+    property bool lookFromSettings: false
+    function openLook() {
+        if (!DrivingLock.allow("見た目を変える画面")) return
+        if (lookLoader.item) return
+        const fromSettings = screenId === "settings"
+        goMain()
+        if (!home) return
+        home.stopEditing()
+        showAa = false
+        lookFromSettings = fromSettings
+        lookLoader.active = true
+    }
+    function closeLook() { lookLoader.active = false }
+    function handleAction(id) {
+        if (!uiReady) return
+        if (id !== "quick") quickPanel.hide()
+        if (id.startsWith("page:")) { openSettings(id.substring(5)); return }
+        if (id.startsWith("pick:")) { actionPicker.show(id.substring(5)); return }
+        switch (id) {
+        case "home": goMain(); if (home) home.stopEditing(); showAa = false; break
+        case "androidAuto":
+            if (!streaming) { notifications.show("Android Auto", "スマートフォンが接続されていません", 0, "mdi:android"); break }
+            goMain(); if (home) home.stopEditing(); showAa = true
+            break
+        case "vehicle": openScreen("vehicle", vehicleComponent); break
+        case "dtc": { const v = openScreen("vehicle", vehicleComponent); if (v) v.openPage("dtc"); break }
+        case "camera": openScreen("camera", cameraComponent); break
+        case "race": openScreen("race", raceComponent); break
+        case "accel": { const r = openScreen("race", raceComponent); if (r) r.tab = 2; break }
+        case "settings": openSettings(""); break
+        case "drivingLock": openSettings("safety"); break
+        case "androidAutoInfo": openSettings("androidAuto"); break
+        case "alertRules": openSettings("alerts"); break
+        case "update": openSettings("update"); break
+        case "system": openSettings("system"); break
+        case "look": openLook(); break
+        case "edit": goMain(); if (home) home.toggleEditing(); break
+        case "volume": brightnessOsd.hide(); volumeOsd.show(); break
+        case "brightness": volumeOsd.hide(); brightnessOsd.show(); break
+        case "quick": quickPanel.show(); break
+        case "power": exitConfirmation.open(); break
         }
-        if (stack.currentItem) stack.currentItem.menuOpen = !stack.currentItem.menuOpen
+    }
+    Connections {
+        target: QuickActions
+        function onRequested(id) { window.handleAction(id) }
     }
 
-    // 設定のテーマ・背景ページから、ホームの編集モードへ移る。
-    function openThemeEditor() {
-        if (stack.depth > 1) {
-            stack.pop()
-            Qt.callLater(() => window.openThemeEditor())
-            return
-        }
-        if (stack.depth === 1 && stack.currentItem && stack.currentItem.openThemeEditor) {
-            stack.currentItem.openThemeEditor()
-            return
-        }
-        // --settings 起動ではホーム画面を作っていないため、設定を閉じてから作成する。
-        if (stack.depth > 0) stack.clear(StackView.Immediate)
-        homeLoader.openThemeEditorOnReady = true
-        if (!homeLoader.waiting) homeLoader.create()
-    }
-
-    // 起動画面中の Esc はスキップ。メニューが開いていれば閉じ、フルスクリーン中はメニューを開閉し、ホームでは終了確認を出す。
+    // 起動画面中の Esc はスキップ。クイックパネルなどが開いていれば閉じ、フルスクリーン中はクイックパネルを開き、ホームでは終了確認を出す。
     Shortcut {
         sequence: "Esc"
         onActivated: {
@@ -138,10 +192,16 @@ ApplicationWindow {
                 splash.dismissNotice()   // 注意事項の表示中の Esc は「確認してメイン画面へ」
             } else if (window.setupShown) {
                 if (setupLoader.item) setupLoader.item.go(setupLoader.item.step - 1)   // 初期セットアップでは 1 つ前へ
-            } else if (stack.depth === 1 && stack.currentItem && stack.currentItem.menuOpen) {
-                stack.currentItem.menuOpen = false
-            } else if (window.immersive && stack.currentItem) {
-                stack.currentItem.menuOpen = !stack.currentItem.menuOpen
+            } else if (actionPicker.open) {
+                actionPicker.close()
+            } else if (quickPanel.open) {
+                quickPanel.hide()
+            } else if (lookLoader.item) {
+                lookLoader.item.back()
+            } else if (window.immersive) {
+                quickPanel.show()
+            } else if (window.screenId === "settings") {
+                stack.currentItem.goBack()        // 探す → 詳しい設定 → 最初の画面 → メイン画面
             } else if (stack.depth > 1) {
                 stack.pop()
             } else {
@@ -164,7 +224,7 @@ ApplicationWindow {
     //                      Ctrl+Shift を押さえた左手の人差し指で届く)
     //   Ctrl+Shift+K / L   画面の明るさを下げる / 上げる(L = Light)
     // 押しっぱなしで連続して変わる。操作すると、対応する表示が出て、しばらくして自動で閉じる。
-    // 画面の端のボタン(SideButtonRail)も、同じ stepVolume / stepBrightness を使う。
+    // バー(NavBar)の音量も、同じ stepVolume を使う。
     readonly property int volumeStep: 5
     readonly property int brightnessStep: 10
     function stepVolume(dir) { audioSettings.adjustMasterVolume(dir * window.volumeStep); brightnessOsd.hide(); volumeOsd.show() }
@@ -209,7 +269,7 @@ ApplicationWindow {
             // 終了の画面(ShutdownScreen)が、ロゴを出して終了処理を待ち、済んだらフェードアウトして finish()(電源を切る)を呼ぶ
             if (shutdownManager.state === "preparing") {
                 exitConfirmation.close()
-                if (stack.currentItem) stack.currentItem.menuOpen = false
+                quickPanel.hide()
             }
         }
     }
@@ -300,21 +360,22 @@ ApplicationWindow {
     Item {
         id: rotor
         readonly property bool quarter: displaySettings.rotation === 90 || displaySettings.rotation === 270
-        // 画面の端のボタン(SideButtonRail)の帯: 置く側(0 = 出さない / 1 = 左端 / 2 = 右端)と幅。
-        // 各画面(StackView)・バックカメラ・通知履歴は、帯の分だけ狭くして重ならないようにする
-        // (起動画面・終了の画面・終了確認は全面のまま、帯の上に出す)
-        readonly property int railEdge: splashExport ? 0 : displaySettings.sideButtons
-        readonly property real railWidth: railEdge === 0 ? 0 : Math.round(92 * Theme.uiScale)
-        readonly property real leftSpace: railEdge === 1 ? railWidth : 0
-        readonly property real rightSpace: railEdge === 2 ? railWidth : 0
-        // 帯を除いた中身の範囲の中央へずらす量(画面の中央に出す表示用)
+        // バー(NavBar)の場所: 置く側(0 = 出さない / 1 = 左 / 2 = 右 / 3 = 下)と幅・高さ。
+        // 各画面(StackView)・バックカメラ・通知履歴などは、その分だけ狭くして重ならないようにする
+        // (起動画面・終了の画面・終了確認は全面のまま、バーの上に出す)。初期セットアップの間はバーを出さない
+        readonly property int barEdge: splashExport || window.setupShown ? 0 : displaySettings.barEdge
+        readonly property real barSize: barEdge === 0 ? 0 : Math.round((barEdge === 3 ? 100 : 128) * Theme.uiScale)
+        readonly property real leftSpace: barEdge === 1 ? barSize : 0
+        readonly property real rightSpace: barEdge === 2 ? barSize : 0
+        readonly property real bottomSpace: barEdge === 3 ? barSize : 0
+        // バーを除いた中身の範囲の中央へずらす量(画面の中央に出す表示用)
         readonly property real centerShift: (leftSpace - rightSpace) / 2
         anchors.centerIn: parent
         width: quarter ? parent.height : parent.width
         height: quarter ? parent.width : parent.height
         rotation: displaySettings.rotation
 
-        // Windows キー(Meta / Super)で下から出るメニューを開閉する。
+        // Windows キー(Meta / Super)でクイックパネルを開閉する。
         // フォーカス専用の兄弟 Item に置くと、TextField などへフォーカスが移った後に
         // キーイベントを受け取れない。rotor は各画面の親なので、未処理のイベントをここで拾う。
         Keys.onPressed: (event) => {
@@ -327,15 +388,18 @@ ApplicationWindow {
 
         // 背景(テーマの背景色と、模様・画像)。各画面は背景を塗らず、これが見える
         ThemeBackground {
+            id: themeBackdrop
             anchors.fill: parent
             z: -1
         }
 
         // 通知履歴パネル(ベルボタンで開く。ポップアップより下、各画面より上)
         NotificationHistoryPanel {
+            edge: rotor.barEdge
             anchors.fill: parent
             anchors.leftMargin: rotor.leftSpace
             anchors.rightMargin: rotor.rightSpace
+            anchors.bottomMargin: rotor.bottomSpace
             z: 90
         }
 
@@ -352,7 +416,7 @@ ApplicationWindow {
             }
         }
 
-        // 警告・注意のルール(設定 > 警告・注意)。メーターが無くても動くよう、起動時に作っておく(シングルトンは使われるまで作られない)
+        // 警告・注意のルール(設定 > 車両 > 警告・注意)。メーターが無くても動くよう、起動時に作っておく(シングルトンは使われるまで作られない)
         readonly property bool alertRulesLoaded: AlertRules.loaded
         // カメラ画面の車の値(録画に重ねる文字)。画面を閉じても録画中は作り続けるので、起動時に作っておく
         readonly property bool cameraStudioFeederRunning: CameraStudioFeeder.running
@@ -398,6 +462,7 @@ ApplicationWindow {
             anchors.fill: parent
             anchors.leftMargin: rotor.leftSpace
             anchors.rightMargin: rotor.rightSpace
+            anchors.bottomMargin: rotor.bottomSpace
 
             // 新しい画面が入る：少し拡大した状態から通常サイズへ
             pushEnter: Transition {
@@ -502,9 +567,10 @@ ApplicationWindow {
             property bool waiting: false   // 起動画面の最初の 1 枚を待っている
             property var incubator: null
             property bool ready: false     // メイン画面ができた(できるまで起動画面を消さない)
+            property Item item: null       // できたメイン画面
             property real startedAt: 0
-            property bool openThemeEditorOnReady: false
             function create() {
+                if (item || incubator) return
                 startedAt = Date.now()
                 boot.report("home", 1, "作成中", "creating")                         // 1 = Running
                 boot.report("widgets", 1, "メイン画面の作成を待っています", "waiting for the main screen")
@@ -515,10 +581,7 @@ ApplicationWindow {
                         stallWatch.mark = "main screen added"
                         stallWatch.pushedAt = Date.now()
                         stack.push(inc.object, {}, StackView.Immediate)
-                        if (homeLoader.openThemeEditorOnReady) {
-                            homeLoader.openThemeEditorOnReady = false
-                            inc.object.openThemeEditor()
-                        }
+                        homeLoader.item = inc.object
                         homeLoader.ready = true
                         const ms = Date.now() - startedAt
                         boot.report("home", 2, ms + " ms")                // 2 = Ready
@@ -624,6 +687,7 @@ ApplicationWindow {
             anchors.fill: parent
             anchors.leftMargin: rotor.leftSpace
             anchors.rightMargin: rotor.rightSpace
+            anchors.bottomMargin: rotor.bottomSpace
             active: window.setupShown || opacity > 0
             opacity: window.setupShown ? 1 : 0
             Behavior on opacity { NumberAnimation { duration: 250; easing.type: Easing.InOutQuad } }
@@ -635,28 +699,72 @@ ApplicationWindow {
             anchors.fill: parent
             anchors.leftMargin: rotor.leftSpace
             anchors.rightMargin: rotor.rightSpace
+            anchors.bottomMargin: rotor.bottomSpace
             z: 200
         }
 
-        // 画面の端のボタン(物理ボタンの代わり: メニュー・音量・明るさ)。起動画面・注意事項の間は出さない。
+        // 見た目を変える画面。ホーム画面(動いたまま)を見本に映すので、StackView には積まず、上に重ねる
+        Loader {
+            id: lookLoader
+            z: 30
+            anchors.fill: parent
+            anchors.leftMargin: rotor.leftSpace
+            anchors.rightMargin: rotor.rightSpace
+            anchors.bottomMargin: rotor.bottomSpace
+            active: false
+            sourceComponent: LookScreen {
+                launcher: window.home ? window.home.launcherItem : null
+                pages: window.home ? window.home.widgetPages : null
+                bar: navBar
+                backdrop: themeBackdrop
+                frame: rotor
+                onBack: { const again = window.lookFromSettings; window.closeLook(); if (again) window.openSettings("") }
+                onDecorRequested: { window.closeLook(); if (!window.home.editing) window.home.toggleEditing(); window.home.launcherItem.setEditPanel("decor") }
+            }
+        }
+
+        // ボタンを選ぶ画面
+        ActionPicker {
+            id: actionPicker
+            z: 85
+            anchors.fill: parent
+            anchors.leftMargin: rotor.leftSpace
+            anchors.rightMargin: rotor.rightSpace
+            anchors.bottomMargin: rotor.bottomSpace
+        }
+
+        // クイックパネル(上から引き出す。各画面・ボタンを選ぶ画面より手前、通知より奥)
+        QuickPanel {
+            id: quickPanel
+            z: 88
+            anchors.fill: parent
+            anchors.leftMargin: rotor.leftSpace
+            anchors.rightMargin: rotor.rightSpace
+            anchors.bottomMargin: rotor.bottomSpace
+            allowed: window.uiReady && !reverseCamera.shown && !actionPicker.open
+            onEditRequested: actionPicker.show("quick")
+            onSettingsRequested: window.handleAction("settings")
+        }
+
+        // バー(時刻・お知らせ・画面を移るボタン・音量)。起動画面・注意事項・初期セットアップの間は出さない。
         // 各画面・バックカメラの横に置き(重ならない)、明るさの幕(z 1000)の下・終了の画面(z 950)の下にする
-        SideButtonRail {
-            id: sideRail
+        NavBar {
+            id: navBar
             z: 210
-            edge: rotor.railEdge
-            anchors { top: parent.top; bottom: parent.bottom }
-            x: rotor.railEdge === 1 ? 0 : parent.width - width
-            width: rotor.railWidth
-            readonly property bool wanted: rotor.railEdge !== 0 && splash.canClose
-            opacity: wanted ? 1 : 0
+            edge: rotor.barEdge
+            x: rotor.barEdge === 2 ? parent.width - width : 0
+            y: rotor.barEdge === 3 ? parent.height - height : 0
+            width: rotor.barEdge === 3 ? parent.width : rotor.barSize
+            height: rotor.barEdge === 3 ? rotor.barSize : parent.height
+            opacity: rotor.barEdge !== 0 && splash.canClose ? 1 : 0
             visible: opacity > 0
             Behavior on opacity { NumberAnimation { duration: 400; easing.type: Easing.InOutQuad } }
-            menuOpen: stack.depth === 1 && stack.currentItem !== null && stack.currentItem.menuOpen === true
-            onMenuClicked: window.toggleMenu()
+            screenId: window.screenId
+            navEnabled: !reverseCamera.shown
+            onClockClicked: window.toggleMenu()
+            onEditRequested: actionPicker.show("bar")
             onVolumeStep: (dir) => window.stepVolume(dir)
-            onBrightnessStep: (dir) => window.stepBrightness(dir)
-            onVolumeShow: { brightnessOsd.hide(); volumeOsd.show() }
-            onBrightnessShow: { volumeOsd.hide(); brightnessOsd.show() }
+            onVolumeClicked: { brightnessOsd.hide(); volumeOsd.show() }
         }
 
         // 終了の画面(終了の要求を受けたら、ほかの画面・バックカメラ・通知より手前に全面で出す。明るさの幕よりは奥)
@@ -682,6 +790,7 @@ ApplicationWindow {
             anchors.right: parent.right
             anchors.leftMargin: rotor.leftSpace
             anchors.rightMargin: rotor.rightSpace
+            anchors.bottomMargin: rotor.bottomSpace
             target: window.activeFocusItem
         }
 
@@ -693,7 +802,7 @@ ApplicationWindow {
             anchors.horizontalCenter: parent.horizontalCenter
             anchors.horizontalCenterOffset: rotor.centerShift
             anchors.bottom: parent.bottom
-            anchors.bottomMargin: 40 * Theme.uiScale
+            anchors.bottomMargin: 40 * Theme.uiScale + rotor.bottomSpace
         }
         BrightnessOsd {
             id: brightnessOsd
@@ -701,7 +810,7 @@ ApplicationWindow {
             anchors.horizontalCenter: parent.horizontalCenter
             anchors.horizontalCenterOffset: rotor.centerShift
             anchors.bottom: parent.bottom
-            anchors.bottomMargin: 40 * Theme.uiScale
+            anchors.bottomMargin: 40 * Theme.uiScale + rotor.bottomSpace
         }
 
         // ---- 終了確認(画面の回転に合わせて回るよう、Popup ではなく通常の部品で作る) ----
@@ -832,24 +941,19 @@ ApplicationWindow {
         HomeScreen {
             immersive: window.immersive
             showAa: window.showAa
-            onOpenSettings: stack.push(settingsComponent)
-            onOpenVehicle: stack.push(vehicleComponent)
-            onOpenCamera: stack.push(cameraComponent)
-            onOpenRace: stack.push(raceComponent)
             onGoHome: window.showAa = false
-            onOpenAndroidAuto: window.showAa = true
+            onOpenLook: window.openLook()
         }
     }
 
     Component {
         id: settingsComponent
         SettingsScreen {
-            onBack: stack.pop()
-            onOpenThemeEditorRequested: window.openThemeEditor()
+            onBack: window.goMain()
         }
     }
 
-    // カメラ画面(メニューの「カメラ」。カメラ・日時・車の値・文字を置いて録画する)
+    // カメラ画面(バーの「カメラ」。カメラ・日時・車の値・文字を置いて録画する)
     Component {
         id: cameraComponent
         CameraStudioScreen {
@@ -857,7 +961,7 @@ ApplicationWindow {
         }
     }
 
-    // レースモード(試験的な機能。設定でオンにしたときだけ、メニューに出る)
+    // レースモード(試験的な機能。設定でオンにしたときだけ、ボタンに選べる)
     Component {
         id: raceComponent
         RaceScreen {
@@ -865,7 +969,7 @@ ApplicationWindow {
         }
     }
 
-    // 車両画面(メニューの「車両」。ECU の診断・故障コード・車両信号)
+    // 車両画面(バーの「車両」。ECU の診断・故障コード・車両信号)
     Component {
         id: vehicleComponent
         VehicleScreen {

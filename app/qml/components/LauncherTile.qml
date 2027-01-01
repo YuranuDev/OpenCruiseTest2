@@ -1,4 +1,4 @@
-// ランチャー下部のナビバーのボタン。アイコンを上、ラベルを下に置く縦型。タップ領域は全面。
+// 大きなボタン(設定の最初の画面の分類・見た目を変える画面など)。アイコンを上、ラベルを下に置く縦型。タップ領域は全面。
 import QtQuick
 import OpenCruise
 
@@ -44,7 +44,7 @@ Panel {   // テーマに合わせた面(押した・選んだときはアクセ
             font.pixelSize: 22 * root.unit
             font.bold: true
             fontSizeMode: Text.HorizontalFit   // ボタンが増えて細くなったときは、少し縮めて収める
-            minimumPixelSize: 11
+            minimumPixelSize: 8
             elide: Text.ElideRight
         }
     }

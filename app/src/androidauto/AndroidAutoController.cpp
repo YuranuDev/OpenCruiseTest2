@@ -110,6 +110,8 @@ AndroidAutoController::AndroidAutoController(QObject *parent)
         const QColor custom(store.value(QStringLiteral("ui/accentCustom")).toString());
         accentCustom_ = custom.isValid() ? custom.name() : QString();
         mockVehicleData_ = store.value(QStringLiteral("mock/vehicleData"), false).toBool();
+        // 以前の版の ui/themeMode が残っていても影響しないよう、別の名前で保存する
+        themeMode_ = qBound(0, store.value(QStringLiteral("ui/dayNightMode"), 2).toInt(), 2);
     }
     accentSaveTimer_.setSingleShot(true);
     accentSaveTimer_.setInterval(500);
@@ -531,8 +533,18 @@ void AndroidAutoController::pushVehicleData() {
     }
 }
 
-/** @brief 互換用。昼夜モードはモックのヘッドライトに固定で連動する。 */
-void AndroidAutoController::setThemeMode(int) {}
+/** @brief 昼夜の選び方(いつも昼 / いつも夜 / ヘッドライトに合わせる)を変えて保存する。 */
+void AndroidAutoController::setThemeMode(int mode) {
+    mode = qBound(0, mode, 2);
+    if (mode == themeMode_) {
+        return;
+    }
+    themeMode_ = mode;
+    QSettings(QSettings::IniFormat, QSettings::UserScope, QStringLiteral("OpenCruise"), QStringLiteral("OpenCruise"))
+        .setValue(QStringLiteral("ui/dayNightMode"), mode);
+    emit themeChanged();
+    updateNight();
+}
 
 /**
  * @brief アクセント色を変更して保存する。
@@ -586,7 +598,7 @@ void AndroidAutoController::setAaFollowsTheme(bool) {}
  * @brief 昼夜を再計算する。変化があれば QML と Android Auto の両方へ反映する。
  */
 void AndroidAutoController::updateNight() {
-    const bool night = vehicleSource_ && vehicleSource_->isNightMode();
+    const bool night = themeMode_ == 2 ? vehicleSource_ && vehicleSource_->isNightMode() : themeMode_ == 1;
     if (night == nightActive_) {
         return;
     }

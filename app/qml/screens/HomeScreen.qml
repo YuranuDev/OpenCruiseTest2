@@ -1,12 +1,10 @@
 // メイン画面。showAa が false の間は初期画面(LauncherScreen)、true の間は Android Auto 画面
-// (初期画面と同じステータスバー + Android Auto 表示領域とウィジェット)を表示する。
-// 画面を切り替えるボタン類(ホーム・ウィジェット・設定など)は、下から出るメニュー(シート)にまとめる。
-// メニューはステータスバーの「メニュー」ボタン・Windows キー・Esc / F10 / Menu キーで開閉する(どの画面でも)。
+// (Android Auto 表示領域とウィジェット)を表示する。画面を移るボタンは、どの画面でも出ているバー(NavBar)にある。
 // フルスクリーンでないときの本体は、初期画面と同じ 12 × 6 マスのウィジェット配置エリアで、Android Auto の映像は
 // その角(設定「Android Auto」で角と幅・高さのマス数を選ぶ。widgetStore.aaCorner / aaCols / aaRows)に置き、
 // 残りのマスにウィジェットを置ける(配置は初期画面とは別に widgetStore.aaLayoutJson へ保存)。
 // 映像の描画アイテム(VideoSurfaceItem)は表示切替で破棄しないよう、常に生成しておく。
-// ウィジェットの編集モード(メニューの「編集」): Android Auto 画面では、そこのウィジェットと映像の場所を編集する。
+// ウィジェットの編集モード(「編集」): Android Auto 画面では、そこのウィジェットと映像の場所を編集する。
 // 映像は、内側の角のつまみをドラッグで大きさ(マス数)、映像そのものをドラッグで置く角を変えられる(離したときに決まる)。
 import QtQuick
 import OpenCruise
@@ -14,12 +12,8 @@ import OpenCruise
 Rectangle {
     id: root
     color: "transparent"   // 背景は Main.qml の ThemeBackground(テーマの背景色・模様・画像)
-    signal openSettings()
-    signal openVehicle()
-    signal openCamera()
-    signal openRace()
     signal goHome()
-    signal openAndroidAuto()
+    signal openLook()
 
     // Android Auto 画面を表示中か(false なら初期画面)。Main.qml から渡される
     property bool showAa: false
@@ -29,13 +23,11 @@ Rectangle {
 
     // フルスクリーン表示(映像だけを全面表示)か。Main.qml から渡される
     property bool immersive: false
-    // 下から出るメニュー(シート)が開いているか。フルスクリーンの切り替わりや画面の切り替えでは閉じる
-    property bool menuOpen: false
     // 編集モードで見せ方・続けて選ぶかを変える(初期画面の WidgetPages と同じ)
     property string aaEditLook: "half"
     property bool aaMultiSelect: false
-    onImmersiveChanged: { menuOpen = false; aaEditing = false; aaEditPanel = "widgets" }
-    onShowAaChanged: { menuOpen = false; aaEditing = false; aaEditPanel = "widgets" }
+    onImmersiveChanged: { aaEditing = false; aaEditPanel = "widgets" }
+    onShowAaChanged: { aaEditing = false; aaEditPanel = "widgets" }
     // Android Auto 画面のウィジェットの編集モード
     property bool aaEditing: false
     property string aaEditPanel: "widgets"
@@ -66,12 +58,17 @@ Rectangle {
             aaWidgets.saveLayout()
         }
     }
-    function openThemeEditor() {
-        root.menuOpen = false
-        root.goHome()
-        launcher.setEditing(true)
-        launcher.setEditPanel("theme")
+    // 今見えている方(初期画面か、全画面でない Android Auto 画面)の編集モードに入る・出る
+    readonly property bool editing: root.showAa ? root.aaEditing : launcher.editing
+    function toggleEditing() {
+        if (root.showAa && !root.immersive) { root.aaEditing = !root.aaEditing; return }
+        if (root.showAa) { root.goHome(); launcher.setEditing(true) }
+        else launcher.setEditing(!launcher.editing)
     }
+    function stopEditing() { root.aaEditing = false; if (launcher.editing) launcher.setEditing(false) }
+    // 見た目を変える画面(LookScreen)が、見本にする初期画面と、そのウィジェットのページを使う
+    readonly property Item launcherItem: launcher
+    readonly property Item widgetPages: launcher.pages
     function openAaSettingsFor(entries) {
         if (entries.length === 0) return
         aaSettings.area = aaWidgets
@@ -112,11 +109,6 @@ Rectangle {
         }
     }
 
-    // 未実装機能の押下時: 既存のポップアップ通知でモックであることを伝える(初期画面と同じ)
-    function showMock(name) {
-        notifications.show(name, "この機能はモックです(未実装)", 0, "construction")
-    }
-
     // ---- 初期画面 ----
     LauncherScreen {
         id: launcher
@@ -124,16 +116,11 @@ Rectangle {
         opacity: 1 - root.aaFade
         visible: opacity > 0
         enabled: !root.showAa
-        aaAvailable: androidAuto.stateKey === "streaming"
-        onOpenSettings: root.openSettings()
-        onOpenVehicle: root.openVehicle()
-        onOpenCamera: root.openCamera()
-        onOpenRace: root.openRace()
-        onOpenAndroidAuto: root.openAndroidAuto()
+        onOpenLook: root.openLook()
         aaArea: aaWidgets
     }
 
-    // ---- ステータスバー(初期画面と同じ形: 左に接続状態のアイコン、中央に時刻、右にメニュー・通知・警告の解除) ----
+    // ---- 編集モードの見出しと「完了」(操作のバーは画面の下) ----
     Item {
         id: header
         anchors {
@@ -141,15 +128,12 @@ Rectangle {
             topMargin: Theme.margin * 1.5; leftMargin: Theme.margin * 1.5; rightMargin: Theme.margin * 1.5
         }
         height: 52
-        z: root.aaEditing ? 17 : 0
-        opacity: root.aaFade
-        visible: root.aaFade > 0 && !root.immersive
+        z: 17
+        visible: root.aaEditing && root.aaFade > 0 && !root.immersive
 
-        // 編集モードの見出しと「完了」(操作のバーは画面の下)
         Row {
             anchors { left: parent.left; verticalCenter: parent.verticalCenter }
             spacing: 8 * Theme.uiScale
-            visible: root.aaEditing
             MaterialIcon { anchors.verticalCenter: parent.verticalCenter; name: "edit"; size: 28; color: Theme.accent }
             Text {
                 anchors.verticalCenter: parent.verticalCenter
@@ -162,47 +146,7 @@ Rectangle {
         }
         EditDoneButton {
             anchors { right: parent.right; verticalCenter: parent.verticalCenter }
-            visible: root.aaEditing
             onClicked: root.aaEditing = false
-        }
-
-        ConnectionBadge {
-            anchors { left: parent.left; verticalCenter: parent.verticalCenter }
-            size: parent.height
-            visible: !root.aaEditing
-        }
-
-        // 時刻(初期画面のページのタブの位置)
-        Rectangle {
-            visible: !root.aaEditing
-            anchors.centerIn: parent
-            height: parent.height - 4
-            width: timeText.implicitWidth + 40
-            radius: height / 2
-            color: Theme.panel
-            border.color: Theme.panelBorder
-            Text {
-                id: timeText
-                anchors.centerIn: parent
-                font.family: Theme.fontFamily
-                font.bold: true
-                font.pixelSize: Math.round(parent.height * 0.5)
-                color: Theme.textPrimary
-                text: clock.timeText
-            }
-        }
-
-        Row {
-            visible: !root.aaEditing
-            anchors { right: parent.right; verticalCenter: parent.verticalCenter }
-            spacing: 12
-            ActionButton {
-                selected: root.menuOpen
-                text: "メニュー"
-                onClicked: root.menuOpen = !root.menuOpen
-            }
-            NotificationBell { }
-            AlarmClearButton { }   // 鳴っている警告をまとめて解除(右端。初期画面と同じ)
         }
     }
 
@@ -211,14 +155,13 @@ Rectangle {
         opacity: root.aaFade
         visible: root.aaFade > 0
         anchors {
-            top: root.immersive ? parent.top : header.bottom; bottom: parent.bottom; left: parent.left; right: parent.right
+            top: root.aaEditing ? header.bottom : parent.top; bottom: parent.bottom; left: parent.left; right: parent.right
             // 余白は初期画面のウィジェット配置エリアと同じ
             topMargin: root.immersive ? 0 : Theme.margin
-            leftMargin: root.immersive ? 0 : Theme.margin * 1.5
-            rightMargin: root.immersive ? 0 : Theme.margin * 1.5
-            // 下端はメニューのつまみ(edgeHandle)の分だけ空ける
-            // 編集モードの間は、下の編集用のバーの分も空ける(ウィジェットに重ねない)
-            bottomMargin: root.immersive ? 0 : root.aaEditing ? aaEditBar.height + Theme.margin * 2.5 : edgeHandle.height + 4
+            leftMargin: root.immersive ? 0 : Theme.margin
+            rightMargin: root.immersive ? 0 : Theme.margin
+            // 編集モードの間は、下の編集用のバーの分を空ける(ウィジェットに重ねない)
+            bottomMargin: root.immersive ? 0 : root.aaEditing ? aaEditBar.height + Theme.margin * 2.5 : Theme.margin
         }
 
         // ウィジェット(映像の場所以外のマス)。フルスクリーン中は隠す(動き続けるので、警告音などはそのまま)
@@ -460,7 +403,7 @@ Rectangle {
         z: 17
         anchors { left: parent.left; right: parent.right; bottom: parent.bottom
                   leftMargin: Theme.margin * 1.5; rightMargin: Theme.margin * 1.5; bottomMargin: Theme.margin * 1.5 }
-        height: Math.max(76, root.height * 0.15)
+        height: 104 * Theme.uiScale
         opacity: root.aaEditing && root.showAa ? 1 : 0
         visible: opacity > 0
         enabled: root.aaEditing
@@ -475,6 +418,7 @@ Rectangle {
         onSettingsRequested: (entries) => root.openAaSettingsFor(entries)
         panelMode: root.aaEditPanel
         onPanelModeRequested: (mode) => root.aaEditPanel = mode
+        onLookRequested: root.openLook()
     }
 
     // ---- Android Auto 画面のウィジェットの設定ダイアログ・追加パネル ----
@@ -491,186 +435,5 @@ Rectangle {
         anchors.fill: parent
         z: 21
         area: aaWidgets
-    }
-
-    // ---- 下から出るメニュー(シート)。初期画面・Android Auto 画面・フルスクリーンのどれでも使う ----
-    // 開く: Windows キー / Esc(フルスクリーン中) / F10 / Menu キー、Android Auto 画面のステータスバーの「メニュー」、
-    //       Android Auto 画面(フルスクリーンも)では下端の細いつまみを上へスワイプ(またはタップ)
-    // 閉じる: シートを下へスワイプ / 外側タップ / 同じキー
-    // フルスクリーン中は、つまみの高さの分だけ映像の下端はタッチが届かない。
-    readonly property bool sheetOpen: root.menuOpen
-    readonly property real sheetUnit: Math.max(0.6, Math.min(width / 1280, height / 720))
-
-    // 下端のつまみ(上へスワイプ・タップでメニューを開く)。Android Auto 画面では、フルスクリーンでなくても出す
-    MouseArea {
-        id: edgeHandle
-        anchors { left: parent.left; right: parent.right; bottom: parent.bottom }
-        height: 28
-        z: 10
-        visible: (root.immersive || root.showAa) && !root.menuOpen && !root.aaEditing
-        opacity: root.immersive ? 1 : root.aaFade
-        onPositionChanged: (mouse) => { if (pressed && mouse.y < -30) root.menuOpen = true }
-        onClicked: root.menuOpen = true
-
-        Rectangle {
-            anchors { bottom: parent.bottom; bottomMargin: 6; horizontalCenter: parent.horizontalCenter }
-            width: 120; height: 6; radius: 3
-            color: Theme.textSecondary
-            opacity: 0.6
-        }
-    }
-
-    // メニュー外(映像側)は暗くして、タップで閉じる
-    Rectangle {
-        anchors.fill: parent
-        z: 11
-        color: "black"
-        opacity: root.sheetOpen ? 0.45 : 0
-        visible: opacity > 0
-        Behavior on opacity { NumberAnimation { duration: 180 } }
-        MouseArea {
-            anchors.fill: parent
-            enabled: root.sheetOpen
-            onClicked: root.menuOpen = false
-        }
-    }
-
-    Panel {
-        id: sheet
-        z: 12
-        readonly property int cornerRadius: Theme.radius + 8
-        width: parent.width
-        // 下側の角丸を画面外へ逃がすため、角丸の分だけ高さを足して下へはみ出させる
-        // システム情報の帯を出す分だけ高くする(下段のボタンの大きさは、帯の有無で変わらない)
-        height: Math.max(190, root.height * 0.30) + (systemStats.showInMenu ? sheetStats.height + Theme.margin : 0) + cornerRadius
-        y: root.sheetOpen ? parent.height - height + cornerRadius : parent.height
-        visible: y < parent.height
-        radius: cornerRadius
-        color: Theme.panel
-        border.color: Theme.panelBorder
-        Behavior on y { NumberAnimation { duration: 220; easing.type: Easing.OutCubic } }
-
-        // 下へスワイプで閉じる(ボタン以外の余白・つまみ部分で受ける)
-        MouseArea {
-            anchors.fill: parent
-            onPositionChanged: (mouse) => { if (pressed && mouse.y > height * 0.5 + 40) root.menuOpen = false }
-        }
-
-        // つまみ(閉じられることを示す)
-        Rectangle {
-            anchors { top: parent.top; topMargin: 10; horizontalCenter: parent.horizontalCenter }
-            width: 80; height: 6; radius: 3
-            color: Theme.textSecondary
-            opacity: 0.6
-        }
-
-        // 上段: 時計と接続状態(アイコン)・警告の解除
-        Item {
-            id: sheetInfo
-            anchors { top: parent.top; topMargin: 28; left: parent.left; right: parent.right
-                      leftMargin: Theme.margin * 1.5; rightMargin: Theme.margin * 1.5 }
-            height: 56 * root.sheetUnit
-
-            Text {
-                font.family: Theme.fontFamily
-                anchors { left: parent.left; verticalCenter: parent.verticalCenter }
-                text: clock.timeText
-                color: Theme.textPrimary
-                font.pixelSize: 44 * root.sheetUnit
-                font.bold: true
-            }
-            ConnectionBadge {
-                anchors { right: alarmClear.left; rightMargin: Theme.margin; verticalCenter: parent.verticalCenter }
-                size: Math.round(52 * root.sheetUnit)
-            }
-            // 鳴っている警告をまとめて解除(右端)
-            AlarmClearButton {
-                id: alarmClear
-                anchors { right: parent.right; verticalCenter: parent.verticalCenter }
-                size: Math.round(52 * root.sheetUnit)
-            }
-        }
-
-        // 中段: システム情報(CPU / GPU / メモリ)。設定「システム」で非表示にできる
-        SystemStatsStrip {
-            id: sheetStats
-            anchors { top: sheetInfo.bottom; topMargin: Theme.margin; left: parent.left; right: parent.right
-                      leftMargin: Theme.margin * 1.5; rightMargin: Theme.margin * 1.5 }
-            unit: root.sheetUnit
-            visible: systemStats.showInMenu
-        }
-
-        // 下段: 大型ボタン 7 つ(初期画面のナビバーと同じ内容・並び。終了ボタンは置かない)
-        Item {
-            id: sheetButtons
-            anchors {
-                top: systemStats.showInMenu ? sheetStats.bottom : sheetInfo.bottom; topMargin: Theme.margin
-                left: parent.left; right: parent.right
-                leftMargin: Theme.margin * 1.5; rightMargin: Theme.margin * 1.5
-                bottom: parent.bottom; bottomMargin: Theme.margin * 1.5 + sheet.cornerRadius
-            }
-            readonly property int extra: race.enabled ? 1 : 0   // 「レース」の分(初期画面のナビバーと同じ)
-            readonly property real cellW: (width - (6 + extra) * Theme.margin) / (7 + extra)
-
-            LauncherTile {
-                x: 0; width: sheetButtons.cellW; height: sheetButtons.height; unit: root.sheetUnit
-                icon: "home"; title: "ホーム"
-                selected: !root.showAa
-                onClicked: { root.menuOpen = false; root.goHome() }
-            }
-            LauncherTile {
-                x: 1 * (sheetButtons.cellW + Theme.margin); width: sheetButtons.cellW; height: sheetButtons.height; unit: root.sheetUnit
-                icon: "mdi:android"; title: "Android Auto"
-                selected: root.showAa
-                dimmed: androidAuto.stateKey !== "streaming"
-                onClicked: {
-                    if (androidAuto.stateKey !== "streaming") {
-                        notifications.show("Android Auto", "スマートフォンが接続されていません", 0, "mdi:android")
-                        return
-                    }
-                    root.menuOpen = false
-                    root.openAndroidAuto()
-                }
-            }
-            LauncherTile {
-                x: 2 * (sheetButtons.cellW + Theme.margin); width: sheetButtons.cellW; height: sheetButtons.height; unit: root.sheetUnit
-                icon: "graphic_eq"; title: "オーディオ"
-                onClicked: root.showMock("オーディオ操作")
-            }
-            LauncherTile {
-                x: (5 + sheetButtons.extra) * (sheetButtons.cellW + Theme.margin); width: sheetButtons.cellW; height: sheetButtons.height; unit: root.sheetUnit
-                icon: "dashboard_customize"; title: "編集"
-                selected: root.showAa ? root.aaEditing : launcher.editing
-                // フルスクリーンでない Android Auto 画面なら、その画面のウィジェットと映像の場所を編集する。それ以外は初期画面で編集
-                onClicked: {
-                    root.menuOpen = false
-                    if (root.showAa && !root.immersive) root.aaEditing = !root.aaEditing
-                    else { root.goHome(); launcher.setEditing(true) }
-                }
-            }
-            LauncherTile {
-                x: 3 * (sheetButtons.cellW + Theme.margin); width: sheetButtons.cellW; height: sheetButtons.height; unit: root.sheetUnit
-                icon: "directions_car"; title: "車両"
-                onClicked: { root.menuOpen = false; root.openVehicle() }
-            }
-            LauncherTile {
-                x: 4 * (sheetButtons.cellW + Theme.margin); width: sheetButtons.cellW; height: sheetButtons.height; unit: root.sheetUnit
-                icon: "videocam"; title: cameraStudio.recording ? "録画中" : "カメラ"
-                selected: cameraStudio.recording
-                onClicked: { root.menuOpen = false; root.openCamera() }
-            }
-            LauncherTile {
-                visible: race.enabled
-                x: 5 * (sheetButtons.cellW + Theme.margin); width: sheetButtons.cellW; height: sheetButtons.height; unit: root.sheetUnit
-                icon: "mdi:flag-checkered"; title: race.state === "idle" ? "レース" : "計測中"
-                selected: race.state !== "idle"
-                onClicked: { root.menuOpen = false; root.openRace() }
-            }
-            LauncherTile {
-                x: (6 + sheetButtons.extra) * (sheetButtons.cellW + Theme.margin); width: sheetButtons.cellW; height: sheetButtons.height; unit: root.sheetUnit
-                icon: "settings"; title: "設定"
-                onClicked: { root.menuOpen = false; root.openSettings() }
-            }
-        }
     }
 }

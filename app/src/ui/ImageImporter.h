@@ -1,7 +1,7 @@
 /**
  * @file ImageImporter.h
  * @brief USB メモリなどにある画像(PNG / JPEG / WebP / GIF)と効果音(WAV / MP3)を、本体の置き場へ取り込む。
- *        QML へは context property `imageImporter` として公開する(設定 > 表示と操作 > USB メモリと画像)。
+ *        QML へは context property `imageImporter` として公開する(設定 > 画面と見た目 > USB 取り込み)。
  *        名前は画像用に作った名残(効果音も同じ仕組みで扱うため、そのままにしている)。
  *
  * 探す場所: UpdateManager と同じ /run/opencruise-usb/<デバイス>/(opencruise-usb-mount がつなぐ。

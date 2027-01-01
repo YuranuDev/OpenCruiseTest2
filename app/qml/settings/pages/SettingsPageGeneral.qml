@@ -1,4 +1,4 @@
-// 設定「表示と操作 > ユーザー・文字」: ユーザー名と表示フォント・数値のフォント。
+// 設定「画面と見た目 > 文字・ユーザー」: ユーザー名と表示フォント・数値のフォント。
 import QtQuick
 import QtQuick.Controls
 import OpenCruise

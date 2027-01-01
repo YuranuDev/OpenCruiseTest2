@@ -28,6 +28,7 @@ SettingsPage {
         SettingsRow {
             visible: wifi.available
             label: "Wi-Fi"
+            keepDescription: true
             description: wifi.connectedSsid !== "" ? "「" + wifi.connectedSsid + "」につながっています" + (wifi.ipAddress !== "" ? "(" + wifi.ipAddress + ")" : "")
                          : wifi.enabled ? "つながっていません" : "オフ"
             SettingsSwitch {
@@ -153,7 +154,7 @@ SettingsPage {
             ActionButton { text: "探す"; onClicked: wifi.refresh(true) }
         }
         SettingsNote {
-            text: "有線 LAN と USB テザリング(スマホ)は、つなげば自動で使えます。ネットからのアップデートは 設定 > アップデート で行います"
+            text: "有線 LAN と USB テザリング(スマホ)は、つなげば自動で使えます。ネットからのアップデートは 設定 > システム > アップデート で行います"
         }
     }
 }

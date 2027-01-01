@@ -2,7 +2,7 @@
  * @file RaceMode.h
  * @brief レースモード(試験的な機能): サーキットなどでのラップ・区間・ベストとの差・ゴースト、加速計測、走行の記録。
  *
- * QML へは context property `race` として公開する。画面は RaceScreen.qml、設定は 設定 > 車両 > レースモード(試験)。
+ * QML へは context property `race` として公開する。画面は RaceScreen.qml、設定は 設定 > カメラ・レース > レースモード。
  * 計算は RaceTiming(LapTimer / RangeTimer)。ここは、車の動き(MotionData)を流し込み、コースと記録を保存する。
  *
  * コース: スタート地点(緯度・経度と進む向き)ごとに 1 つ。区間の境目とベストの周は、走ると自動で入る。

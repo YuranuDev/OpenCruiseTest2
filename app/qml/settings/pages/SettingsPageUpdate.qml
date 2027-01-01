@@ -53,6 +53,7 @@ SettingsPage {
         signal install()
         label: (entry.newer ? "新しい" + what + ": " : entry.current ? "今の" + what + "と同じ: " : "古い" + what + ": ")
                + (entry.buildText || page.buildText(entry.build))
+        keepDescription: true
         description: [source, entry.version ? "v" + entry.version : "", entry.size ? page.sizeText(entry.size) : "", entry.notes || ""]
                      .filter(x => x !== "").join(" ・ ")
         ActionButton {
@@ -139,7 +140,7 @@ SettingsPage {
         SettingsRow {
             visible: updater.rolledBackFrom !== ""
             label: "起動できなかった版を戻しました"
-            description: page.buildText(updater.rolledBackFrom) + " の版が 3 回続けて起動できなかったので、前の版で起動しています。ログ(設定 > 情報)で原因を確かめてください"
+            description: page.buildText(updater.rolledBackFrom) + " の版が 3 回続けて起動できなかったので、前の版で起動しています。ログ(設定 > システム > 情報)で原因を確かめてください"
             ActionButton { text: "閉じる"; onClicked: updater.clearRolledBack() }
         }
         SettingsRow {
@@ -288,6 +289,7 @@ SettingsPage {
         }
         SettingsRow {
             label: "家の中のアドレス"
+            keepDescription: true
             description: lanField.problem !== "" ? lanField.problem : "先にこちらを試します。例: 192.168.1.10:8765(消すと、はじめのアドレスに戻ります)"
             stacked: true
             WSTextField {
@@ -304,6 +306,7 @@ SettingsPage {
         }
         SettingsRow {
             label: "外からのアドレス"
+            keepDescription: true
             description: outsideField.problem !== "" ? outsideField.problem : "家の中のアドレスに届かないときに使います(https だけ)。例: update.example.com"
             stacked: true
             WSTextField {
@@ -321,6 +324,7 @@ SettingsPage {
         }
         SettingsRow {
             label: "この車の合言葉"
+            keepDescription: true
             description: keyField.problem !== "" ? keyField.problem
                          : updater.hasKey ? "登録済みです。外からの更新に使います" : "外から更新するときに要ります。更新サーバーの管理画面で車を登録すると出ます(「-」は省けます)"
             stacked: true

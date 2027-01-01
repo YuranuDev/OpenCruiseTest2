@@ -84,16 +84,18 @@ Item {
         }
         // 計測前: 次にすること
         Column {
+            id: guide
             visible: root.idle
             anchors { left: parent.left; right: parent.right; margins: 18 * root.u }
             y: time.y + time.height + (parent.height - time.y - time.height - height) / 2 - 4 * root.u
-            spacing: 14 * root.u
+            readonly property real k: Math.min(1, timePanel.height / (280 * root.u))   // バーが下にあって低いときは、少し詰める
+            spacing: 14 * root.u * k * k
             Text {
                 width: parent.width
                 horizontalAlignment: Text.AlignHCenter
                 wrapMode: Text.Wrap
                 font.family: Theme.fontFamily
-                font.pixelSize: 20 * root.u
+                font.pixelSize: 20 * root.u * guide.k
                 color: Theme.textPrimary
                 text: !motion.positionAvailable ? (race.demoAvailable ? "位置が分かりません(GPS の通信はまだありません)。「試験走行」で動きを確かめられます" : "位置が分かりません(GPS の通信はまだありません)")
                     : race.courseIndex < 0 ? "スタートラインの上で「ここをスタートに」を押してください"
@@ -102,8 +104,9 @@ Item {
             Row {
                 anchors.horizontalCenter: parent.horizontalCenter
                 spacing: 12 * root.u
-                RaceButton { icon: "route"; text: "コース"; onClicked: root.openCourses() }
+                RaceButton { height: 58 * root.u * guide.k; icon: "route"; text: "コース"; onClicked: root.openCourses() }
                 RaceButton {
+                    height: 58 * root.u * guide.k
                     icon: "flag"; text: "ここをスタートに"
                     visible: race.demo !== "circuit"
                     dimmed: !motion.positionAvailable
@@ -113,6 +116,7 @@ Item {
                     }
                 }
                 RaceButton {
+                    height: 58 * root.u * guide.k
                     icon: "science"; text: race.demo === "circuit" ? "試験走行をやめる" : "試験走行"
                     selected: race.demo === "circuit"
                     visible: race.demoAvailable || race.demo === "circuit"

@@ -1,17 +1,17 @@
-// 編集モードの操作バー。画面の下(初期画面ではナビバーの場所)に出し、ウィジェットには重ねない。
+// 編集モードの操作バー。画面の下に出し、ウィジェットには重ねない。
 //  - ウィジェット(panelMode "widgets"): 大きなボタンを 1 列に並べる。何も選んでいないときは追加・元に戻す・透け方・飾りなど、
 //    選んでいるときは設定・複製・移動・削除などに入れ替わる。「移動」を押すと、移す先のページのボタンになる
-//  - 飾り・テーマ・壁紙: 左端の「戻る」と、対象ごとの操作の列(入りきらないときは横に動かせる)
+//  - 飾り(panelMode "decor"): 左端の「戻る」と、飾りの操作の列(入りきらないときは横に動かせる)
+// テーマ・背景・文字などの見た目は、見本を見ながら変える画面(LookScreen。「見た目」)で変える。
 import QtQuick
-import QtQuick.Controls
 import OpenCruise
 
 Item {
     id: root
     property Item area: null
     property Item pages: null
-    property string panelMode: "widgets"     // widgets / decor / theme / wallpaper
-    property bool editNight: Theme.night      // テーマ・壁紙・飾りの編集先兼プレビュー。編集終了で実際のライト状態に戻る
+    property string panelMode: "widgets"     // widgets / decor
+    property bool editNight: Theme.night      // 飾りの編集先兼プレビュー。編集終了で実際のライト状態に戻る
     property EditHistory history: null        // 元に戻す・やり直す
     property string editLook: "half"          // ウィジェットの見せ方("half" 半透明 / "frame" 枠だけ / "normal" 普通)
     property bool multiSelect: false          // 続けて選ぶ
@@ -21,7 +21,8 @@ Item {
     signal addRequested()
     signal settingsRequested(var entries)
     signal addDecorRequested()
-    property bool placeOnly: false            // 配置だけ(テーマ・壁紙は出さない。加速計測の画面)
+    signal lookRequested()
+    property bool placeOnly: false            // 配置だけ(飾り・見た目は出さない。加速計測の画面)
     property bool canUndo: false              // 飾りの画像の「元に戻す」
     signal undoRequested()
 
@@ -33,52 +34,21 @@ Item {
     readonly property int widgetCount: area ? area.count : 0
     property bool movePicking: false          // 「移動」を押して、移す先のページを選んでいる間
     readonly property int allWidgetCount: pages ? pages.widgetTotal() : widgetCount
-    readonly property var profile: editNight ? themeSettings.nightProfile : themeSettings.dayProfile
-    readonly property var backgroundKinds: [
-        { label: "テーマに合わせる", value: "auto" },
-        { label: "無地", value: "none" },
-        { label: "カーボン", value: "carbon" },
-        { label: "ヘアライン", value: "brushed" },
-        { label: "パンチング", value: "dots" },
-        { label: "ストライプ", value: "stripes" },
-        { label: "画像", value: "image" }
-    ]
-    readonly property string backgroundName: {
-        if (root.profile.background === "image") return root.profile.backgroundImage || "画像を選ぶ"
-        for (let i = 0; i < root.backgroundKinds.length; ++i) {
-            if (root.backgroundKinds[i].value === root.profile.background) return root.backgroundKinds[i].label
-        }
-        return "壁紙"
-    }
 
     function selectedEntries() {
         if (pages) return pages.selectedEntries()
         return area ? area.selection.map(w => ({ area: area, wid: w })) : []
     }
-    function updateProfile(values) {
-        const next = Object.assign({}, root.profile)
-        Object.assign(next, values)
-        if (root.editNight) themeSettings.nightProfile = next
-        else themeSettings.dayProfile = next
-    }
-    function setProfileValue(key, value) {
-        const values = {}
-        values[key] = value
-        updateProfile(values)
-    }
     function toggleEditNight() {
         root.editNight = !root.editNight
         if (root.panelMode === "decor" && root.pages) root.pages.decorationNight = root.editNight
-    }
-    function openColorPicker() {
-        colorPopup.open()
     }
 
     property bool confirmDelete: false
     property real confirmAt: 0
     onSelCountChanged: { confirmDelete = false; if (selCount === 0) movePicking = false }
     onVisibleChanged: { confirmDelete = false; movePicking = false }
-    onPanelModeChanged: { movePicking = false; if (panelMode === "wallpaper") themeSettings.refreshBackgroundImages() }
+    onPanelModeChanged: movePicking = false
     Timer { id: confirmTimer; interval: 3000; onTriggered: root.confirmDelete = false }
 
     component BarButton: Rectangle {
@@ -138,7 +108,7 @@ Item {
         const h = root.history
         const undo = { id: "undo", icon: "undo", text: "元に戻す", off: !h || !h.canUndo }
         const redo = { id: "redo", icon: "redo", text: "やり直す", off: !h || !h.canRedo }
-        const look = { id: "look", icon: editLook === "normal" ? "visibility" : editLook === "half" ? "opacity" : "crop_free",
+        const look = { id: "editLook", icon: editLook === "normal" ? "visibility" : editLook === "half" ? "opacity" : "crop_free",
                        text: editLook === "normal" ? "普通" : editLook === "half" ? "半透明" : "枠だけ" }
         const multi = { id: "multi", icon: "library_add_check", text: "複数選択", on: multiSelect }
         const all = { id: "all", icon: "select_all", text: "すべて選択", off: widgetCount === 0 || pageSelCount >= widgetCount }
@@ -165,7 +135,7 @@ Item {
         }
         if (placeOnly) return list
         if (pages) list.push({ id: "decor", icon: "image", text: "飾り" })
-        return list.concat([{ id: "theme", icon: "palette", text: "テーマ" }, { id: "wallpaper", icon: "wallpaper", text: "壁紙" }])
+        return list.concat([{ id: "look", icon: "palette", text: "見た目" }])
     }
     function reportLeft(left, what) {
         if (left > 0) notifications.show("空きがありません", left + " 個は、置ける場所が無いため" + what + "できませんでした", 2, "widgets")
@@ -176,7 +146,8 @@ Item {
         case "add": addRequested(); break
         case "undo": history.undo(); break
         case "redo": history.redo(); break
-        case "look": editLookRequested(editLook === "half" ? "frame" : editLook === "frame" ? "normal" : "half"); break
+        case "look": lookRequested(); break
+        case "editLook": editLookRequested(editLook === "half" ? "frame" : editLook === "frame" ? "normal" : "half"); break
         case "multi": multiSelectRequested(!multiSelect); break
         case "all": if (area) area.selectAll(); break
         case "allPages": pages.selectAllPages(); break
@@ -208,7 +179,7 @@ Item {
             if (pages) pages.removeAllSelected()
             else if (area) area.removeSelected()
             break
-        default: panelModeRequested(t.id)   // 飾り・テーマ・壁紙
+        default: panelModeRequested(t.id)   // 飾り
         }
     }
 
@@ -282,7 +253,7 @@ Item {
         }
     }
 
-    // ---- 飾り・テーマ・壁紙: 「戻る」と操作の列 ----
+    // ---- 飾り: 「戻る」と操作の列 ----
     Panel {
         visible: root.panelMode !== "widgets"
         anchors { left: backTile.right; right: parent.right; top: parent.top; bottom: parent.bottom; leftMargin: 8 * root.unit }
@@ -368,112 +339,6 @@ Item {
                     onClicked: root.addDecorRequested()
                 }
             }
-
-            // テーマ設定: プロファイル、適用モード、スタイル、アクセント色をまとめる。
-            Row {
-                id: themeControls
-                visible: root.panelMode === "theme"
-                width: visible ? implicitWidth : 0
-                height: root.actionHeight
-                anchors.verticalCenter: parent.verticalCenter
-                spacing: 7 * root.unit
-                BarButton {
-                    icon: root.editNight ? "brightness_2" : "brightness_5"
-                    text: root.editNight ? "夜を編集中" : "昼を編集中"
-                    tone: "accent"
-                    onClicked: root.toggleEditNight()
-                }
-                Rectangle { width: 1; height: parent.height * 0.65; anchors.verticalCenter: parent.verticalCenter; color: Theme.panelBorder }
-                Text {
-                    anchors.verticalCenter: parent.verticalCenter
-                    font.family: Theme.fontFamily
-                    font.pixelSize: Math.max(13, 15 * root.unit)
-                    color: Theme.textSecondary
-                    text: "プレビュー: " + (root.editNight ? "夜" : "昼")
-                          + " ・ 実ライト: " + (androidAuto.nightActive ? "ON" : "OFF") + " ・ Android Auto はライト連動"
-                }
-                Rectangle { width: 1; height: parent.height * 0.65; anchors.verticalCenter: parent.verticalCenter; color: Theme.panelBorder }
-                BarButton {
-                    icon: root.profile.style === "simple" ? "dashboard" : "view_quilt"
-                    text: "スタイル: " + (root.profile.style === "simple" ? "シンプル" : "クラシック")
-                    tone: "accent"
-                    onClicked: root.updateProfile({ style: root.profile.style === "simple" ? "classic" : "simple" })
-                }
-                Rectangle { width: 1; height: parent.height * 0.65; anchors.verticalCenter: parent.verticalCenter; color: Theme.panelBorder }
-                BarButton {
-                    icon: "palette"
-                    text: "アクセント色"
-                    onClicked: root.openColorPicker()
-                }
-            }
-
-            // 壁紙設定: 昼夜の切り替え、画像・種類のプレビュー選択、表示方式、透明度をまとめる。
-            Row {
-                id: wallpaperControls
-                visible: root.panelMode === "wallpaper"
-                width: visible ? implicitWidth : 0
-                height: root.actionHeight
-                anchors.verticalCenter: parent.verticalCenter
-                spacing: 7 * root.unit
-                BarButton {
-                    icon: root.editNight ? "brightness_2" : "brightness_5"
-                    text: root.editNight ? "夜を編集中" : "昼を編集中"
-                    tone: "accent"
-                    onClicked: root.toggleEditNight()
-                }
-                Rectangle { width: 1; height: parent.height * 0.65; anchors.verticalCenter: parent.verticalCenter; color: Theme.panelBorder }
-                BarButton {
-                    icon: "wallpaper"
-                    text: "壁紙を選ぶ"
-                    onClicked: backgroundPicker.show()
-                }
-                Text {
-                    anchors.verticalCenter: parent.verticalCenter
-                    width: 150 * root.unit
-                    elide: Text.ElideMiddle
-                    font.family: Theme.fontFamily
-                    font.pixelSize: Math.max(13, 15 * root.unit)
-                    color: Theme.textSecondary
-                    text: root.backgroundName
-                }
-                Rectangle { visible: root.profile.background === "image"; width: 1; height: parent.height * 0.65; anchors.verticalCenter: parent.verticalCenter; color: Theme.panelBorder }
-                Text {
-                    visible: root.profile.background === "image"
-                    anchors.verticalCenter: parent.verticalCenter
-                    font.family: Theme.fontFamily
-                    font.pixelSize: Math.max(13, 15 * root.unit)
-                    color: Theme.textSecondary
-                    text: "表示"
-                }
-                BarButton {
-                    visible: root.profile.background === "image"
-                    icon: root.profile.backgroundFit === 0 ? "grid_on"
-                         : (root.profile.backgroundFit === 2 ? "aspect_ratio" : "fit_screen")
-                    text: ["並べる", "埋める", "引き伸ばす"][Math.max(0, Math.min(2, root.profile.backgroundFit))]
-                    onClicked: backgroundPicker.showFit()
-                }
-                Rectangle { visible: root.profile.background === "image"; width: 1; height: parent.height * 0.65; anchors.verticalCenter: parent.verticalCenter; color: Theme.panelBorder }
-                Text {
-                    visible: root.profile.background !== "none"
-                             && !(root.profile.background === "auto" && root.profile.style !== "classic")
-                    anchors.verticalCenter: parent.verticalCenter
-                    font.family: Theme.fontFamily
-                    font.pixelSize: Math.max(13, 15 * root.unit)
-                    color: Theme.textSecondary
-                    text: "透明度"
-                }
-                SettingsSlider {
-                    visible: root.profile.background !== "none"
-                             && !(root.profile.background === "auto" && root.profile.style !== "classic")
-                    anchors.verticalCenter: parent.verticalCenter
-                    width: 540 * root.unit
-                    height: Math.min(parent.height, 64 * root.unit)
-                    iconName: "opacity"
-                    iconMinName: "opacity"
-                    value: root.profile.backgroundOpacity
-                    onMoved: (v) => root.setProfileValue("backgroundOpacity", v)
-                }
-            }
         }
     }
 
@@ -493,109 +358,6 @@ Item {
             x: controlsViewport.contentX / Math.max(1, controlsViewport.contentWidth - controlsViewport.width)
                * (scrollTrack.width - width)
             color: Theme.accent
-        }
-    }
-
-    BackgroundPicker {
-        id: backgroundPicker
-        parent: Overlay.overlay
-        anchors.fill: parent
-        z: 1000
-        selectedKind: root.profile.background
-        selectedImage: root.profile.backgroundImage
-        previewOpacity: root.profile.backgroundOpacity
-        previewFit: root.profile.backgroundFit
-        onPicked: (kind, file) => {
-            const values = { background: kind }
-            if (file !== "") values.backgroundImage = file
-            root.updateProfile(values)
-        }
-        onFitPicked: (fit) => root.updateProfile({ backgroundFit: fit })
-    }
-
-    Popup {
-        id: colorPopup
-        parent: Overlay.overlay
-        x: parent ? (parent.width - width) / 2 : 0
-        y: parent ? (parent.height - height) / 2 : 0
-        width: parent ? Math.min(620 * root.unit, parent.width - 24 * root.unit) : 560 * root.unit
-        height: Math.min(colorContent.implicitHeight + 24 * root.unit, parent ? parent.height - 24 * root.unit : 460 * root.unit)
-        padding: 12 * root.unit
-        modal: true
-        focus: true
-        closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
-        background: Rectangle {
-            radius: Theme.radius + 4
-            color: Theme.panel
-            border.width: 2
-            border.color: Theme.accent
-        }
-        contentItem: Column {
-            id: colorContent
-            width: colorPopup.width - colorPopup.padding * 2
-            spacing: 8 * root.unit
-            Text {
-                text: "アクセント色を調整"
-                font.family: Theme.fontFamily
-                font.pixelSize: 22 * root.unit
-                font.bold: true
-                color: Theme.textPrimary
-            }
-            Text {
-                text: "色見本"
-                font.family: Theme.fontFamily
-                font.pixelSize: 16 * root.unit
-                color: Theme.textSecondary
-            }
-            Flow {
-                width: colorPopup.width - colorPopup.padding * 2
-                spacing: 8 * root.unit
-                Repeater {
-                    model: Theme.accentPresetsFor(root.profile.style)
-                    Item {
-                        required property int index
-                        required property var modelData
-                        width: 48 * root.unit
-                        height: 48 * root.unit
-                        Rectangle {
-                            anchors.centerIn: parent
-                            width: 40 * root.unit
-                            height: width
-                            radius: width / 2
-                            color: modelData
-                            border.width: root.profile.accentCustom === "" && root.profile.accentIndex === index ? 3 : 1
-                            border.color: root.profile.accentCustom === "" && root.profile.accentIndex === index ? Theme.textPrimary : Theme.panelBorder
-                            MaterialIcon {
-                                anchors.centerIn: parent
-                                visible: root.profile.accentCustom === "" && root.profile.accentIndex === index
-                                name: "check"
-                                size: parent.width * 0.55
-                                color: "#111111"
-                            }
-                            MouseArea {
-                                anchors.fill: parent
-                                onClicked: root.updateProfile({ accentCustom: "", accentIndex: index })
-                            }
-                        }
-                    }
-                }
-            }
-            SettingsColorPicker {
-                width: colorPopup.width - colorPopup.padding * 2
-                color: root.profile.accentCustom !== "" ? root.profile.accentCustom : Theme.accent
-                onPicked: (c) => root.setProfileValue("accentCustom", c)
-            }
-            Item {
-                width: parent.width
-                height: root.actionHeight
-                BarButton {
-                    anchors.right: parent.right
-                    tone: "accent"
-                    icon: "check"
-                    text: "完了"
-                    onClicked: colorPopup.close()
-                }
-            }
         }
     }
 }

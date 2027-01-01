@@ -25,7 +25,7 @@ SettingsPage {
         SettingsNote {
             text: "VIN: 車速・回転数・ギア・アクセル・ブレーキ・電圧・燃料・バック / SEN: ブースト・水温・油温・油圧 / "
                   + "DIAG: エンジン ECU の計測値・スイッチ・故障コード。画面・メーター・警告では、まとめて 1 つの車両データとして扱います。"
-                  + "中身はメニューの「車両」で見られます。"
+                  + "中身はバーの「車両」で見られます。"
         }
     }
 
@@ -60,6 +60,7 @@ SettingsPage {
                 readonly property var spec: WidgetRegistry.gaugeSpecs[modelData]
                 readonly property string now: VehicleSignals.nodeOf(modelData)
                 label: spec ? spec.title : modelData
+                keepDescription: true
                 description: "今: " + (now === "" ? "データなし" : now === "DIAG" ? "ECU(DIAG)" : now)
                              + (VehicleSignals.overridden ? "(まとめての上書き中は、この設定は使いません)" : "")
                 stacked: true

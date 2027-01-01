@@ -1,12 +1,12 @@
-// カメラ画面(メニューの「カメラ」)。OBS のように、カメラ・日時・車の値・文字・ゲージなどを 1 枚の画面に置いて、そのまま録画する。
+// カメラ画面(バーの「カメラ」)。OBS のように、カメラ・日時・車の値・文字・ゲージなどを 1 枚の画面に置いて、そのまま録画する。
 //  左: 録画される画面(シーン)のプレビュー。物を押すと選び、ドラッグで動かし、右下の角で大きさを変える。
 //      下の段で、シーンの切り替え(録画中もできる)・ラップ・録音のオン/オフ・写真
 //  右: 「配置」= シーン・物の追加・一覧・選んだ物の設定 /「録画ファイル」= 本体の録画・写真の一覧(押すと再生・表示)・
 //      USB メモリへの書き出し・取り外し
 // ゲージ・グラフ・G・タイマー・軌跡(kind が gauge / graph / gmeter / timer / track)は、C++ の StudioOverlayItem が録画と同じ絵を出す。
 //  上: 戻る・録画ボタン(押すたびに 開始 / 停止)・録画の形式
-// シーンは cameraStudio.sceneJson(C++ が保存し、録画の合成に使う)。動画の形式・保存先は 設定 > カメラ・録画。
-// 画面を閉じても録画は続く(止めるときはこの画面か、メニューの「録画中」から戻って止める)。
+// シーンは cameraStudio.sceneJson(C++ が保存し、録画の合成に使う)。動画の形式・保存先は 設定 > カメラ・レース > カメラ・録画。
+// 画面を閉じても録画は続く(止めるときはこの画面か、バーの「録画中」から戻って止める)。
 import QtQuick
 import QtMultimedia
 import OpenCruise
@@ -15,6 +15,7 @@ Rectangle {
     id: root
     color: "transparent"   // 背景は Main.qml の ThemeBackground
     signal back()
+    readonly property string screenId: "camera"
 
     readonly property real unit: Theme.uiScale
     property var scene: []
@@ -740,7 +741,7 @@ Rectangle {
                 }
                 SettingsNote {
                     visible: cameraStudio.storageMode === 1
-                    text: "今は「最初から USB メモリに保存」です(設定 > カメラ・録画)。本体の録画は、以前に保存したものです"
+                    text: "今は「最初から USB メモリに保存」です(設定 > カメラ・レース > カメラ・録画)。本体の録画は、以前に保存したものです"
                 }
             }
             SettingsSection {

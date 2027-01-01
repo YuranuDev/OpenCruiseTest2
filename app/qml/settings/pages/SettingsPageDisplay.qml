@@ -1,4 +1,5 @@
-// 設定「表示と操作 > 画面」: 画面の明るさ(brightnessController)、表示する画面・回転・画面の端のボタン(displaySettings)、
+// 設定「画面と見た目 > 画面」: 画面の明るさ(brightnessController)、昼夜の選び方(androidAuto.themeMode)、
+//   表示する画面・回転・バーの位置(displaySettings)、
 //   起動時のオープニングの種類と長さ(appSettings.openingStyle / openingLength)、
 //   eglfs での操作する画面と外部モニターへのミラー(drmDisplay)。
 import QtQuick
@@ -31,6 +32,18 @@ SettingsPage {
                 iconMinName: "brightness_low"
                 value: brightnessController.nightBrightness
                 onMoved: (v) => brightnessController.nightBrightness = v
+            }
+        }
+
+        SettingsRow {
+            label: "昼と夜の切り替え"
+            description: "アプリと Android Auto の両方に効きます。「ライトに合わせる」は、ヘッドライトを点けると夜になります"
+            stacked: true
+            SettingsChoice {
+                readonly property var modes: [2, 0, 1]
+                model: ["ライトに合わせる", "いつも昼", "いつも夜"]
+                currentIndex: modes.indexOf(androidAuto.themeMode)
+                onPicked: (index) => androidAuto.themeMode = modes[index]
             }
         }
 
@@ -84,13 +97,18 @@ SettingsPage {
         }
 
         SettingsRow {
-            label: "画面の端のボタン"
-            description: "物理ボタンの代わりに、画面の端にメニュー・音量・明るさのボタンを並べます(押しっぱなしで連続して変わります)。各画面はその分だけ狭くなります"
+            label: "バーの位置"
+            description: "画面を移るボタン・時刻・音量の列を出す場所です。並べるボタンは、バーの長押しか、下の「ボタンを選ぶ」で変えられます"
             SettingsChoice {
-                model: ["出さない", "左端", "右端"]
-                currentIndex: displaySettings.sideButtons
-                onPicked: (index) => displaySettings.sideButtons = index
+                model: ["左", "右", "下"]
+                currentIndex: displaySettings.barEdge - 1
+                onPicked: (index) => displaySettings.barEdge = index + 1
             }
+        }
+
+        SettingsRow {
+            label: "バーのボタン"
+            ActionButton { text: "ボタンを選ぶ"; onClicked: QuickActions.requested("pick:bar") }
         }
 
         SettingsNote {

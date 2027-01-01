@@ -7,6 +7,7 @@ import OpenCruise
 
 Item {
     id: root
+    property int edge: 2             // バーの位置(1 = 左 / 2 = 右 / 3 = 下)
     visible: opacity > 0
     opacity: notifications.historyOpen ? 1 : 0
     Behavior on opacity { NumberAnimation { duration: 180 } }
@@ -46,9 +47,11 @@ Item {
 
     Rectangle {
         id: card
-        anchors { right: parent.right; rightMargin: Theme.margin; top: parent.top; topMargin: 96 }
+        // ベルのあるバーの側に寄せる(左・右のバーは上、下のバーは左下)
+        x: root.edge === 2 ? parent.width - width - Theme.margin : Theme.margin
+        y: root.edge === 3 ? parent.height - height - Theme.margin : Theme.margin
         width: Math.min(parent.width - 2 * Theme.margin, 540)
-        height: Math.min(parent.height - 96 - Theme.margin, 580)
+        height: Math.min(parent.height - 2 * Theme.margin, 620)
         radius: Theme.radius
         color: Theme.panel
         border.width: 1

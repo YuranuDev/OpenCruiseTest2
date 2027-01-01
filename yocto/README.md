@@ -67,7 +67,7 @@ OS を書き込み直さずに、OpenCruise アプリだけを入れ替えられ
      `bash scripts/publish-update.sh --setup` で送り先を決めておくと、ビルドのあとに自動で送る。管理画面で「公開する」を押すと車に出る。外からの更新もできる
    - ネット(手軽に): `scripts/update-server.sh <作業フォルダ>/updates` を動かし、車から「確認」。車のはじめの設定は `http://opencruise-dev.local:8765` なので、
      この PC のホスト名を `opencruise-dev` にするか、車の「更新サーバー」の設定でアドレスを変える(仮想マシンの中なら、ポート 8765 を外へ転送する)
-   - 車は Wi-Fi(設定 > ネットワーク)・有線 LAN・USB テザリングでつなぐ
+   - 車は Wi-Fi(設定 > システム > ネットワーク)・有線 LAN・USB テザリングでつなぐ
 3. 「更新する」→「今すぐ再起動」。新しい版は `/home/opencruise/app/versions/` に入り、`opencruise-launch` が起動する
    - 新しい版が 3 回続けて起動できなければ、前の版(無ければ OS に入っている版)へ自動で戻る
    - 設定画面の「前の版に戻す」で手でも戻せる

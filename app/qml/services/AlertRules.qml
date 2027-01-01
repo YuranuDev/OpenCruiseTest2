@@ -1,5 +1,5 @@
 // 警告・注意のルール(シングルトン)。メーターとは別に、条件を見て警告・注意を出す(メーターが無くても動く)。
-// ルールは 設定 > 警告・注意 で作る・変える。保存は widgetStore.alertRulesJson(JSON)。
+// ルールは 設定 > 車両 > 警告・注意 で作る・変える。保存は widgetStore.alertRulesJson(JSON)。
 //
 // ルール 1 件:
 //   { id, enabled, level: "warn"(警告) | "caution"(注意),
