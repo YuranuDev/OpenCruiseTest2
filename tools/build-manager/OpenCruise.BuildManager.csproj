@@ -1,0 +1,35 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <!-- 黒い画面(コンソール)を出さない -->
+    <OutputType>WinExe</OutputType>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <RootNamespace>OpenCruise.BuildManager</RootNamespace>
+    <AssemblyName>OpenCruiseBuild</AssemblyName>
+    <Version>1.0.0</Version>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <!-- Windows でしか動かない所は OperatingSystem.IsWindows() で分けている -->
+    <StaticWebAssetsEnabled>false</StaticWebAssetsEnabled>
+    <!-- dotnet publish -c Release -r win-x64: .NET を入れなくても動く 1 つの exe にする -->
+    <PublishSingleFile>true</PublishSingleFile>
+    <SelfContained Condition="'$(RuntimeIdentifier)' != ''">true</SelfContained>
+    <EnableCompressionInSingleFile Condition="'$(RuntimeIdentifier)' != ''">true</EnableCompressionInSingleFile>
+    <DebugType>none</DebugType>
+    <IsTransformWebConfigDisabled>true</IsTransformWebConfigDisabled>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="web\index.html" LogicalName="index.html" />
+    <!-- WSL の中で動かす部分。ふつうはリポジトリのものを使い、無いとき(古い版を選んだとき)だけ、exe に入っているものを使う -->
+    <EmbeddedResource Include="..\..\scripts\build-manager.py" LogicalName="build-manager.py" />
+    <Content Remove="web\**" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="System.Security.Cryptography.ProtectedData" Version="10.0.*" />
+  </ItemGroup>
+
+</Project>

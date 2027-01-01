@@ -3,17 +3,17 @@
 //  - ドラッグ中(dragging)だけグリッドと移動先の枠をフェード表示し、離すと最寄りの空きマスへスナップする
 //  - 置いてあるウィジェットの上に重ねると、重なったウィジェットを押しのける(重ねた位置から遠ざかる向きへ。
 //    動かしている間は押しのけた先へ仮に動かして見せ、離すと確定する)。押しのけられないときは、重ならない最寄りのマスへ寄せる
+//  - 追加パネル(WidgetPicker)からドラッグで置くときは dropUpdate() / dropEnd()。入る所を枠で見せ、離すと置く
 // 外部(設定ダイアログ・追加パネル)からは、下の関数群(addWidget / removeWidget / setConfigValue /
 // resizeWidget / resetLayout / configOf)と settingsRequested シグナルを使う。
 //
 // 編集モード(editMode。初期画面・Android Auto 画面の「編集」で入る):
-//  - グリッドを常に出し、各ウィジェットに名前と大きさ(「3 x 2」)を重ねる。設定・削除のボタンと大きさのつまみは、
-//    選んだウィジェットにだけ出す(WidgetHost)
-//  - ウィジェットの中身は操作できない。タップで選ぶ(selection。multiSelect の間は続けて選べる)、ダブルタップで設定、
-//    ドラッグですぐ移動(長押しは要らない)。空いているマスを押すと、そこへ追加する(pickerRequested(cell))
+//  - 空いているマスに「+」を出し、すべてのウィジェットに削除(左上の ×)と大きさのつまみ(右下)を出す(WidgetHost)
+//  - ウィジェットの中身は操作できない。タップで選ぶ(selection。選ぶと WidgetActionMenu が横に出る。multiSelect の間は
+//    続けて選べる)、ダブルタップで設定、ドラッグですぐ移動。空いているマスを押すと、そこへ追加する(pickerRequested(cell))
 //  - 中身の見せ方(editLook)は、普通・半透明・枠だけ。選んだものはいつも普通に見せる
 //  - 選んだウィジェットをドラッグすると、選択中のものが並びを保ってまとめて動く(入らない・重なる場所には置けない)
-// 編集モードでないときの操作(ダブルタップで設定、長押しで移動)は今まで通り。
+// 編集モードでないとき: ダブルタップで設定、長押しで編集モードに入り(editRequested)、そのまま動かせる。
 import QtQuick
 import OpenCruise
 
@@ -42,6 +42,12 @@ Item {
     property string editLook: "half"    // "normal" / "half" / "frame"
     property bool multiSelect: false    // 続けて選べるか(false ならタップで選び直す)
     onEditModeChanged: if (!editMode) clearSelection()
+    // ---- 追加パネルを開いている間(picking。このページを見ながら置く) ----
+    property bool picking: false
+    property var targetCell: null       // 押した空きマス(次に足すものが入る所)
+    property bool dropping: false       // 一覧からここの上へドラッグしている
+    property string flashId: ""         // 足したばかりのウィジェット(少しの間、光らせる)
+    Timer { id: flashTimer; interval: 2200; onTriggered: widgetArea.flashId = "" }
     // ページの束(WidgetPages)へ知らせる(ページをまたいだ選択の数を数え直すため。Android Auto 画面では無し)
     onSelectionChanged: if (pages && pages.noteSelectionChanged) pages.noteSelectionChanged()
     // まとめて移動(選択中のものを動かしているとき): 動かしているもの以外は、動かしている量(groupOffset。px)だけずらして表示する
@@ -85,6 +91,7 @@ Item {
     readonly property int count: layout.count
 
     signal settingsRequested(string wid)
+    signal editRequested()             // 長押しされた(編集モードに入ってほしい)
     signal pickerRequested(var cell)   // cell: 押した空きマス { col, row }(ボタンから開いたときは null)
 
     ListModel { id: layout; dynamicRoles: true }
@@ -212,6 +219,7 @@ Item {
     }
     // タップでの選択: 続けて選ぶ間は足す/外す、そうでなければ、それだけを選ぶ(もう一度タップで外す)
     function tapSelect(wid) {
+        if (picking) return
         if (multiSelect) { toggleSelect(wid); return }
         const only = isSelected(wid)
         if (pages && pages.clearAllSelection) pages.clearAllSelection()
@@ -405,19 +413,65 @@ Item {
         return null
     }
     function canAdd(type) { return bestSpot(type, null) !== null }
-    function addWidget(type, initialConfig, at) {
-        const best = bestSpot(type, at || null)
+    // spot({ col, row, w, h })があれば、そこへそのまま置く(ドラッグで置いたとき)
+    function addWidget(type, initialConfig, at, spot) {
+        const best = spot || bestSpot(type, at || null)
         if (!best) return false   // 置ける場所が無い(知らせるのは呼び出し側)
         const def = WidgetRegistry.find(type)
         // 通知・警告の設定は、同じ種類のほかのウィジェットと共通(リンク)なので、今の値を引き継ぐ
         const linked = WidgetRegistry.withLinked(type, Object.assign({}, def.defaultConfig, initialConfig || {}))
         const cfg = Object.assign({}, initialConfig || {})
         for (const k of WidgetRegistry.linkedKeys(type)) if (linked[k] !== undefined) cfg[k] = linked[k]
-        layout.append({ wid: newId(), wtype: type, col: best.col, row: best.row, w: best.w, h: best.h,
+        const wid = newId()
+        layout.append({ wid: wid, wtype: type, col: best.col, row: best.row, w: best.w, h: best.h,
                         config: cfg })
         saveLayout()
+        flashId = wid
+        flashTimer.restart()
         return true
     }
+    // ---- 一覧からドラッグで置く(WidgetPicker から)。x, y はこのエリアの中の px ----
+    // 指の下を中心に置く。空いていればそこへ、重なるなら周りを少しよけて、それも無理なら小さくして入る所へ。無ければ ok: false
+    function planNew(type, x, y) {
+        const def = WidgetRegistry.find(type)
+        if (!def) return { ok: false }
+        const w = Math.min(cols, def.defaultSize.w), h = Math.min(rows, def.defaultSize.h)
+        const c = Math.max(0, Math.min(cols - w, Math.round(x / cellW - w / 2)))
+        const r = Math.max(0, Math.min(rows - h, Math.round(y / cellH - h / 2)))
+        if (!overlaps(c, r, w, h, "")) return { ok: true, col: c, row: r, w: w, h: h, moves: {} }
+        const cell = { col: Math.max(0, Math.min(cols - 1, Math.floor(x / cellW))), row: Math.max(0, Math.min(rows - 1, Math.floor(y / cellH))) }
+        const near = spotAround(cell, w, h)
+        if (near) return { ok: true, col: near.col, row: near.row, w: w, h: h, moves: {} }
+        const plan = planDrop("", c, r, w, h)
+        if (plan.ok) return { ok: true, col: plan.col, row: plan.row, w: w, h: h, moves: plan.moves }
+        const best = bestSpot(type, cell)
+        return best ? { ok: true, col: best.col, row: best.row, w: best.w, h: best.h, moves: {} } : { ok: false }
+    }
+    function dropUpdate(type, x, y) {
+        const plan = x >= 0 && y >= 0 && x <= width && y <= height ? planNew(type, x, y) : { ok: false }
+        dropping = plan.ok
+        const moves = plan.ok ? plan.moves : {}
+        if (JSON.stringify(moves) !== JSON.stringify(tempPos)) tempPos = moves
+        if (plan.ok) preview = { col: plan.col, row: plan.row, w: plan.w, h: plan.h, ok: true }
+        return plan.ok
+    }
+    function dropCancel() { dropping = false; tempPos = ({}) }
+    // 見せていた所へ置く。置けたら true
+    function dropEnd(type, initialConfig) {
+        if (!dropping) { dropCancel(); return false }
+        const p = preview
+        for (const other in tempPos) {
+            const j = indexOfId(other)
+            if (j < 0) continue
+            layout.setProperty(j, "col", tempPos[other].col)
+            layout.setProperty(j, "row", tempPos[other].row)
+        }
+        dropCancel()
+        if (!addWidget(type, initialConfig, { col: p.col, row: p.row }, p)) return false
+        return true
+    }
+    // wid の入れ物(WidgetHost)。メニューを横に出すのに使う
+    function hostOf(wid) { const i = indexOfId(wid); return i >= 0 ? rep.itemAt(i) : null }
     // ---- 複製・ほかのページへの移動 ----
     function itemData(wid) {
         const i = indexOfId(wid)
@@ -767,18 +821,23 @@ Item {
             model: widgetArea.cols * widgetArea.rows
             Rectangle {
                 required property int index
+                // ウィジェットのあるマスは、線が透けて見づらいので、動かしている間だけ出す
+                readonly property bool free: widgetArea.cellFree(index % widgetArea.cols, Math.floor(index / widgetArea.cols))
+                readonly property bool target: widgetArea.targetCell !== null && widgetArea.targetCell !== undefined
+                                               && widgetArea.targetCell.col === index % widgetArea.cols
+                                               && widgetArea.targetCell.row === Math.floor(index / widgetArea.cols)
+                visible: free || widgetArea.dragging || widgetArea.dropping || widgetArea.resizing
                 x: (index % widgetArea.cols) * widgetArea.cellW + widgetArea.pad
                 y: Math.floor(index / widgetArea.cols) * widgetArea.cellH + widgetArea.pad
                 width: widgetArea.cellW - 2 * widgetArea.pad
                 height: widgetArea.cellH - 2 * widgetArea.pad
                 radius: Theme.radius
-                color: "transparent"
-                border.width: 1
-                border.color: Theme.mix(Theme.panelBorder, Theme.accent, 0.25)
+                color: target ? Qt.rgba(Theme.accent.r, Theme.accent.g, Theme.accent.b, 0.25) : "transparent"
+                border.width: target ? 3 : 1
+                border.color: target ? Theme.accent : Theme.mix(Theme.panelBorder, Theme.accent, 0.25)
                 MaterialIcon {   // 空いているマス: 押すとそこへ追加できる
                     anchors.centerIn: parent
-                    visible: widgetArea.editMode && !widgetArea.dragging && !widgetArea.resizing
-                             && widgetArea.cellFree(index % widgetArea.cols, Math.floor(index / widgetArea.cols))
+                    visible: widgetArea.editMode && !widgetArea.dragging && !widgetArea.resizing && !widgetArea.dropping && parent.free
                     name: "add"
                     size: Math.round(Math.min(parent.width, parent.height) * 0.34)
                     color: Theme.accent
@@ -818,7 +877,7 @@ Item {
 
         // 離したときに入るマス(スナップ先)
         Rectangle {
-            visible: !widgetArea.groupDragging && widgetArea.dragging
+            visible: (!widgetArea.groupDragging && widgetArea.dragging) || widgetArea.dropping
             x: widgetArea.preview.col * widgetArea.cellW + widgetArea.pad
             y: widgetArea.preview.row * widgetArea.cellH + widgetArea.pad
             width: widgetArea.preview.w * widgetArea.cellW - 2 * widgetArea.pad
@@ -867,7 +926,7 @@ Item {
     Column {
         anchors.centerIn: parent
         spacing: 14 * Theme.uiScale
-        opacity: layout.count === 0 && widgetArea.showEmptyState ? 1 : 0
+        opacity: layout.count === 0 && widgetArea.showEmptyState && !widgetArea.picking ? 1 : 0
         visible: opacity > 0
         Behavior on opacity { NumberAnimation { duration: 240 } }
 

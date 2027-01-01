@@ -1,16 +1,17 @@
 // 配置エリア上の 1 つのウィジェットの入れ物。位置・大きさ(グリッド)、ドラッグ移動、スナップ、
 // タップ/ダブルタップの振り分け、表示・消去のアニメーションを受け持つ。ウィジェットの中身は知らない。
 //
-// ドラッグ: 既定は「長押し(約 0.3 秒)で持ち上げ → そのままドラッグ」。ウィジェット自身が横スワイプなどの
-// 操作を持つ場合に衝突しないため。定義(WidgetRegistry)の dragStart を "immediate" にすると、少し動かしただけで
-// 持ち上がる。移動中は WidgetArea が配置エリアを表示し、離すと最寄りの空きマスへスナップする。
+// ドラッグ: 長押し(約 0.5 秒)すると編集モードに入って持ち上がり、そのままドラッグで動かせる(動かさずに離すと、選んでメニューを出す)。
+// ウィジェット自身が横スワイプなどの操作を持つ場合に衝突しないため、長押しにしている。定義(WidgetRegistry)の dragStart を
+// "immediate" にすると、少し動かしただけで持ち上がる。移動中は WidgetArea が配置エリアを表示し、離すと最寄りの空きマスへスナップする。
 //
 // 編集モード(area.editMode)のとき: 中身の操作は受けず、上に編集用の表示(editLayer)を重ねる。
-//  - 名前(左下)と大きさ「3 x 2」(右下)。選んだものにだけ、設定(左上)と削除(右上)の丸いボタンと、大きさのつまみ(右下)
+//  - すべてのウィジェットに、削除(左上の ×)と、大きさのつまみ(右下)を出す
 //  - 選んでいないものの中身は、area.editLook に合わせて半透明・枠だけにする(動かしている間は普通に見せる)
 //  - 右下のつまみをつかんで動かすと、マス単位で大きさを変える(最小・最大サイズの範囲で、隣のウィジェットには重ならない。
-//    離したときに保存)。つまんでいる間は、ほかのボタンを隠す
-//  - タップで選択/解除、ダブルタップで設定、少し動かすとすぐドラッグ(選択中の 1 つなら、選択中のものをまとめて動かす)
+//    離したときに保存)。つまんでいる間は、ほかのボタンを隠し、大きさ「3 x 2」を出す
+//  - タップで選択/解除(選ぶと WidgetActionMenu が横に出る)、ダブルタップで設定、少し動かすとすぐドラッグ
+//    (選択中の 1 つなら、選択中のものをまとめて動かす)
 //  - 押し間違えを防ぐため: 2 つのボタンは反対の角に離して置き、ドラッグ中は出さない。
 //    削除は 2 回押し(1 回目で赤い「削除」に広がり、0.4〜3 秒の間にもう一度押すと消す。押さなければ元に戻る)
 import QtQuick
@@ -43,8 +44,8 @@ Item {
     onGroupOffsetChanged: if (following) { snapAnim.stop(); x = tx + groupOffset.x; y = ty + groupOffset.y }
     onFollowingChanged: if (!following) snapTo(true)
     readonly property var item: loader.item
-    // 編集モードで、ボタンやつまみを出すか(選んだものだけ)
-    readonly property bool handles: selected && !lifting && !area.dragging
+    // 編集モードで、ボタンやつまみを出すか(追加の一覧を開いている間は、小さく縮めて見せているので出さない)
+    readonly property bool handles: editing && !lifting && !area.dragging && !area.picking
     // 中身の濃さ
     readonly property real contentOpacity: !editing || selected || lifting || area.resizeId === wid ? 1
                                            : area.editLook === "frame" ? 0 : area.editLook === "half" ? 0.4 : 1
@@ -128,39 +129,53 @@ Item {
         MouseArea {
             id: ma
             anchors.fill: parent
-            enabled: !host.editing   // 編集モードでは editLayer が受ける
-            pressAndHoldInterval: 300
+            enabled: !host.editing || holding   // 編集モードでは editLayer が受ける(長押しで入ったときは、離すまでここで受ける)
+            pressAndHoldInterval: 500
             preventStealing: host.lifting
+            property bool holding: false         // 長押しで編集モードに入ってから、離すまで
+            property bool moved: false
             property real lastX: 0
             property real lastY: 0
-            property real grabX: 0
-            property real grabY: 0
             property real pressX: 0
             property real pressY: 0
+            property real gripX: 0               // つかんだ所(幅・高さに対する割合。編集モードに入ると大きさが変わるため)
+            property real gripY: 0
 
+            function grab(mx, my) { gripX = mx / width; gripY = my / height; host.beginLift() }
             function follow() {
                 const p = ma.mapToItem(host.area, lastX, lastY)
-                host.dragMove(p.x - grabX, p.y - grabY)
+                host.dragMove(p.x - gripX * host.width, p.y - gripY * host.height)
+            }
+            function drop() {
+                const tapped = holding && !moved
+                host.endLift()
+                holding = false
+                if (tapped && host.editing && !host.selected) host.area.tapSelect(host.wid)
             }
 
-            onPressed: (mouse) => { lastX = pressX = mouse.x; lastY = pressY = mouse.y }
+            onPressed: (mouse) => { lastX = pressX = mouse.x; lastY = pressY = mouse.y; holding = false; moved = false }
             onPressAndHold: {
-                if (host.def && host.def.dragStart === "hold") {
-                    grabX = lastX; grabY = lastY
-                    host.beginLift()
-                }
+                if (host.lifting) return
+                holding = true
+                host.area.editRequested()
+                if (!host.editing) { holding = false; return }
+                grab(lastX, lastY)
+                pressX = -1
             }
             onPositionChanged: (mouse) => {
+                if (holding && !moved) {
+                    // 編集モードに入った時点で画面の並びが変わるので、そこからの動きだけを見る
+                    if (pressX < 0) { pressX = mouse.x; pressY = mouse.y }
+                    if (Math.hypot(mouse.x - pressX, mouse.y - pressY) < 10 * Theme.uiScale) return
+                    moved = true
+                }
                 lastX = mouse.x; lastY = mouse.y
                 if (!host.lifting && host.def && host.def.dragStart === "immediate"
-                        && Math.hypot(mouse.x - pressX, mouse.y - pressY) > 14) {
-                    grabX = pressX; grabY = pressY
-                    host.beginLift()
-                }
+                        && Math.hypot(mouse.x - pressX, mouse.y - pressY) > 14) grab(pressX, pressY)
                 if (host.lifting) follow()
             }
-            onReleased: host.endLift()
-            onCanceled: host.endLift()
+            onReleased: drop()
+            onCanceled: drop()
             onClicked: if (loader.item) loader.item.tapped()
             onDoubleClicked: {
                 const action = loader.item ? loader.item.doubleTapAction : "settings"
@@ -222,6 +237,23 @@ Item {
             opacity: host.lifting && !host.editing ? 1 : 0
             visible: opacity > 0
             Behavior on opacity { NumberAnimation { duration: 160 } }
+        }
+
+        // 足したばかりのとき: どこに入ったか分かるように、枠を光らせる
+        Rectangle {
+            anchors.fill: parent
+            z: 5
+            radius: Theme.radius + 6
+            color: Qt.rgba(Theme.accent.r, Theme.accent.g, Theme.accent.b, 0.25)
+            border.width: 5
+            border.color: Theme.accent
+            visible: host.area.flashId === host.wid
+            SequentialAnimation on opacity {
+                running: host.area.flashId === host.wid
+                loops: Animation.Infinite
+                NumberAnimation { from: 1; to: 0.15; duration: 360 }
+                NumberAnimation { from: 0.15; to: 1; duration: 360 }
+            }
         }
 
         // ---- 編集モードの表示と操作 ----
@@ -293,10 +325,11 @@ Item {
             // 名前(左下)
             Rectangle {
                 id: nameTag
-                visible: editLayer.roomForLabels
+                // 中身が見えているときは、名前は要らない
+                visible: editLayer.roomForLabels && host.area.editLook === "frame"
                 anchors { left: parent.left; bottom: parent.bottom; margins: editLayer.inset }
                 height: editLayer.labelH
-                width: Math.min(nameRow.implicitWidth + height * 0.7, parent.width - sizeTag.width - (resizeHandle.visible ? resizeHandle.width : 0) - 4 * editLayer.inset)
+                width: Math.min(nameRow.implicitWidth + height * 0.7, parent.width - (resizeHandle.visible ? resizeHandle.width : 0) - 4 * editLayer.inset)
                 radius: height / 2
                 color: host.selected ? Theme.accent : Qt.rgba(Theme.panel.r, Theme.panel.g, Theme.panel.b, 0.92)
                 border.color: host.selected ? Theme.accent : Theme.panelBorder
@@ -325,10 +358,9 @@ Item {
             // 大きさ(右下)「3 x 2」
             Rectangle {
                 id: sizeTag
-                visible: editLayer.roomForLabels
-                anchors { right: parent.right; bottom: parent.bottom; margins: editLayer.inset
-                          rightMargin: editLayer.inset + (resizeHandle.visible ? resizeHandle.width + editLayer.inset : 0) }
-                height: editLayer.labelH
+                visible: host.area.resizeId === host.wid     // 大きさを変えている間だけ、真ん中に大きく出す
+                anchors.centerIn: parent
+                height: Math.min(54 * editLayer.u, parent.height * 0.6)
                 width: sizeText.implicitWidth + height * 0.7
                 radius: height / 2
                 color: host.area.resizeId === host.wid ? Theme.accent : Qt.rgba(Theme.panel.r, Theme.panel.g, Theme.panel.b, 0.92)
@@ -344,36 +376,11 @@ Item {
                 }
             }
 
-            // 設定(左上)。設定画面の無いウィジェットには出さない
-            Rectangle {
-                id: settingsBtn
-                visible: host.def && host.def.settings && host.handles && !host.area.resizing
-                anchors { left: parent.left; top: parent.top; margins: editLayer.inset }
-                width: editLayer.btn
-                height: width
-                radius: width / 2
-                color: Theme.mix(Theme.panel, Theme.accent, settingsMouse.pressed ? 0.45 : 0.12)
-                border.width: 2
-                border.color: Theme.accent
-                scale: settingsMouse.pressed ? 0.92 : 1
-                MaterialIcon {
-                    anchors.centerIn: parent
-                    name: "settings"
-                    size: Math.round(parent.width * 0.58)
-                    color: Theme.accent
-                }
-                MouseArea {
-                    id: settingsMouse
-                    anchors.fill: parent
-                    onClicked: { editLayer.confirmDelete = false; host.area.settingsRequested(host.wid) }
-                }
-            }
-
-            // 削除(右上)。2 回押しで消す(1 回目は赤い「削除」に広がる)
+            // 削除(左上)。2 回押しで消す(1 回目は赤い「削除」に広がる)
             Rectangle {
                 id: deleteBtn
                 visible: host.handles && !host.area.resizing
-                anchors { right: parent.right; top: parent.top; margins: editLayer.inset }
+                anchors { left: parent.left; top: parent.top; margins: editLayer.inset }
                 height: editLayer.btn
                 width: editLayer.confirmDelete ? Math.min(parent.width - 2 * editLayer.inset, deleteRow.implicitWidth + height * 0.8) : height
                 radius: height / 2
@@ -429,7 +436,7 @@ Item {
                          && host.handles
                          && (!host.area.resizing || host.area.resizeId === host.wid)
                 anchors { right: parent.right; bottom: parent.bottom; margins: editLayer.inset }
-                // 低いウィジェットでも、右上の削除ボタンと重ならない大きさ
+                // 低いウィジェットでも、左上の削除ボタンと重ならない大きさ
                 width: Math.max(30, Math.min(44 * editLayer.u, parent.height - editLayer.btn - 3 * editLayer.inset))
                 height: width
                 radius: width * 0.3
@@ -465,7 +472,7 @@ Item {
                     }
                 }
 
-                // つかみやすいように、見た目より少し外側まで受ける(上の削除ボタンには重ならない範囲)
+                // つかみやすいように、見た目より少し外側まで受ける(削除ボタンには重ならない範囲)
                 MouseArea {
                     id: handleMouse
                     anchors.fill: parent

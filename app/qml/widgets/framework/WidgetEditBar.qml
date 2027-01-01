@@ -1,6 +1,7 @@
 // 編集モードの操作バー。画面の下に出し、ウィジェットには重ねない。
-//  - ウィジェット(panelMode "widgets"): 大きなボタンを 1 列に並べる。何も選んでいないときは追加・元に戻す・透け方・飾りなど、
-//    選んでいるときは設定・複製・移動・削除などに入れ替わる。「移動」を押すと、移す先のページのボタンになる
+//  - ウィジェット(panelMode "widgets"): 追加・元に戻す・やり直す・その他。何かを選んでも、ボタンは入れ替わらない。
+//    選んだものの操作(設定・複製・別のページへ・削除)は、ウィジェットの横に出るメニュー(WidgetActionMenu)
+//    「その他」: 複数選択・見せ方・飾りの画像・見た目・初期配置に戻す
 //  - 飾り(panelMode "decor"): 左端の「戻る」と、飾りの操作の列(入りきらないときは横に動かせる)
 // テーマ・背景・文字などの見た目は、見本を見ながら変える画面(LookScreen。「見た目」)で変える。
 import QtQuick
@@ -19,7 +20,6 @@ Item {
     signal multiSelectRequested(bool on)
     signal panelModeRequested(string mode)
     signal addRequested()
-    signal settingsRequested(var entries)
     signal addDecorRequested()
     signal lookRequested()
     property bool placeOnly: false            // 配置だけ(飾り・見た目は出さない。加速計測の画面)
@@ -28,28 +28,19 @@ Item {
 
     readonly property real unit: Theme.uiScale
     readonly property int actionHeight: Math.max(38, Math.round(48 * unit))
-    readonly property int selCount: pages ? pages.selectedEntries().length : (area ? area.selection.length : 0)
-    readonly property int selPages: pages ? pages.selectedPageCount() : 1
-    readonly property int pageSelCount: area ? area.selection.length : 0
-    readonly property int widgetCount: area ? area.count : 0
-    property bool movePicking: false          // 「移動」を押して、移す先のページを選んでいる間
-    readonly property int allWidgetCount: pages ? pages.widgetTotal() : widgetCount
-
-    function selectedEntries() {
-        if (pages) return pages.selectedEntries()
-        return area ? area.selection.map(w => ({ area: area, wid: w })) : []
-    }
+    property bool menuBelow: false            // 「その他」を、バーの下へ開く(加速計測の画面はバーが上にある)
+    property bool moreOpen: false
     function toggleEditNight() {
         root.editNight = !root.editNight
         if (root.panelMode === "decor" && root.pages) root.pages.decorationNight = root.editNight
     }
 
-    property bool confirmDelete: false
-    property real confirmAt: 0
-    onSelCountChanged: { confirmDelete = false; if (selCount === 0) movePicking = false }
-    onVisibleChanged: { confirmDelete = false; movePicking = false }
-    onPanelModeChanged: movePicking = false
-    Timer { id: confirmTimer; interval: 3000; onTriggered: root.confirmDelete = false }
+    property bool confirmReset: false
+    Timer { id: resetTimer; interval: 4000; onTriggered: root.confirmReset = false }
+    onMoreOpenChanged: confirmReset = false
+    onVisibleChanged: moreOpen = false
+    onEnabledChanged: moreOpen = false
+    onPanelModeChanged: moreOpen = false
 
     component BarButton: Rectangle {
         id: b
@@ -79,6 +70,7 @@ Item {
             anchors.centerIn: parent
             spacing: 6 * root.unit
             MaterialIcon {
+                visible: b.icon !== ""
                 anchors.verticalCenter: parent.verticalCenter
                 name: b.icon
                 size: Math.max(18, Math.round(b.height * 0.46))
@@ -99,87 +91,6 @@ Item {
             anchors.fill: parent
             enabled: b.buttonEnabled
             onClicked: b.clicked()
-        }
-    }
-
-    // ---- ウィジェットの操作: 大きなボタンの列 ----
-    // 並べるボタン。{ id, icon, text, on(強調), danger, off(今は押せない) }
-    readonly property var tiles: {
-        const h = root.history
-        const undo = { id: "undo", icon: "undo", text: "元に戻す", off: !h || !h.canUndo }
-        const redo = { id: "redo", icon: "redo", text: "やり直す", off: !h || !h.canRedo }
-        const look = { id: "editLook", icon: editLook === "normal" ? "visibility" : editLook === "half" ? "opacity" : "crop_free",
-                       text: editLook === "normal" ? "普通" : editLook === "half" ? "半透明" : "枠だけ" }
-        const multi = { id: "multi", icon: "library_add_check", text: "複数選択", on: multiSelect }
-        const all = { id: "all", icon: "select_all", text: "すべて選択", off: widgetCount === 0 || pageSelCount >= widgetCount }
-        if (movePicking && pages) {
-            const list = [{ id: "moveBack", icon: "arrow_back", text: "やめる" }]
-            for (let i = 0; i < pages.count; ++i)
-                list.push({ id: "page", page: i, icon: "web_stories", text: pages.names[i] || "", off: i === pages.current && selPages === 1 })
-            if (pages.count < pages.maxPages) list.push({ id: "newPage", icon: "add", text: "新しいページ" })
-            return list
-        }
-        if (selCount > 0) {
-            const list = [{ id: "settings", icon: "tune", text: selCount > 1 ? "まとめて設定" : "設定", on: true },
-                          { id: "copy", icon: "content_copy", text: "複製" }]
-            if (pages) list.push({ id: "move", icon: "drive_file_move", text: "移動" })
-            list.push({ id: "delete", icon: "delete", text: confirmDelete ? "もう一度で削除" : "削除", danger: true, on: confirmDelete })
-            return list.concat([undo, redo, look, multi], multiSelect ? [all] : [],
-                               [{ id: "clear", icon: "deselect", text: "選択解除" }])
-        }
-        const list = [{ id: "add", icon: "add", text: "追加", on: true }, undo, redo, look, multi]
-        if (multiSelect) {
-            list.push(all)
-            if (pages && pages.count > 1) list.push({ id: "allPages", icon: "library_add_check", text: "全ページ選択", off: allWidgetCount === 0 })
-            return list
-        }
-        if (placeOnly) return list
-        if (pages) list.push({ id: "decor", icon: "image", text: "飾り" })
-        return list.concat([{ id: "look", icon: "palette", text: "見た目" }])
-    }
-    function reportLeft(left, what) {
-        if (left > 0) notifications.show("空きがありません", left + " 個は、置ける場所が無いため" + what + "できませんでした", 2, "widgets")
-    }
-    function run(t) {
-        if (t.id !== "delete") confirmDelete = false
-        switch (t.id) {
-        case "add": addRequested(); break
-        case "undo": history.undo(); break
-        case "redo": history.redo(); break
-        case "look": lookRequested(); break
-        case "editLook": editLookRequested(editLook === "half" ? "frame" : editLook === "frame" ? "normal" : "half"); break
-        case "multi": multiSelectRequested(!multiSelect); break
-        case "all": if (area) area.selectAll(); break
-        case "allPages": pages.selectAllPages(); break
-        case "clear": if (pages) pages.clearAllSelection(); else area.clearSelection(); break
-        case "settings": settingsRequested(selectedEntries()); break
-        case "copy": {
-            // 選んだページごとに複製する
-            const areas = []
-            for (const e of selectedEntries()) if (areas.indexOf(e.area) < 0) areas.push(e.area)
-            let left = 0
-            for (const a of areas) left += a.duplicateSelected()
-            reportLeft(left, "複製")
-            break
-        }
-        case "move": movePicking = true; break
-        case "moveBack": movePicking = false; break
-        case "page": movePicking = false; reportLeft(pages.moveSelectedTo(t.page), "移動"); break
-        case "newPage": {
-            movePicking = false
-            const list = selectedEntries()       // addPage() でページが変わっても選択は残る
-            if (list.length > 0 && pages.addPage()) reportLeft(pages.moveSelectedTo(pages.count - 1), "移動")
-            break
-        }
-        case "delete":
-            if (!confirmDelete) { confirmDelete = true; confirmAt = Date.now(); confirmTimer.restart(); return }
-            if (Date.now() - confirmAt < 400) return
-            confirmTimer.stop()
-            confirmDelete = false
-            if (pages) pages.removeAllSelected()
-            else if (area) area.removeSelected()
-            break
-        default: panelModeRequested(t.id)   // 飾り
         }
     }
 
@@ -228,27 +139,148 @@ Item {
     // バーの場所のタッチは、下の画面へ通さない
     MouseArea { anchors.fill: parent }
 
-    Flickable {
+    // ---- ウィジェット: いつも同じ 4 つのボタンと、やり方の説明 ----
+    Item {
         id: tileView
         visible: root.panelMode === "widgets"
         anchors.fill: parent
-        clip: true
         readonly property real gap: 8 * root.unit
-        readonly property real cellW: Math.max(84 * root.unit, (width - gap * (root.tiles.length - 1)) / Math.max(1, root.tiles.length))
-        contentWidth: root.tiles.length * (cellW + gap) - gap
-        contentHeight: height
-        flickableDirection: Flickable.HorizontalFlick
-        boundsBehavior: Flickable.StopAtBounds
-        interactive: contentWidth > width + 1
-        Repeater {
-            model: root.tiles.length   // 数だけを渡す(中身が変わっても、押しているボタンを作り直さない)
-            DockTile {
-                required property int index
-                info: root.tiles[index] || ({})
-                x: index * (tileView.cellW + tileView.gap)
-                width: tileView.cellW
-                height: tileView.height
-                onClicked: root.run(info)
+        readonly property real cellW: Math.min(150 * root.unit, (width - 3 * gap) / 4)
+        readonly property real hintW: width - 4 * (cellW + gap)
+        DockTile {
+            id: addTile
+            width: tileView.cellW; height: parent.height
+            info: ({ icon: "add", text: "追加", on: true })
+            onClicked: { root.moreOpen = false; root.addRequested() }
+        }
+        DockTile {
+            x: tileView.cellW + tileView.gap
+            width: tileView.cellW; height: parent.height
+            info: ({ icon: "undo", text: "元に戻す", off: !root.history || !root.history.canUndo })
+            onClicked: root.history.undo()
+        }
+        DockTile {
+            x: 2 * (tileView.cellW + tileView.gap)
+            width: tileView.cellW; height: parent.height
+            info: ({ icon: "redo", text: "やり直す", off: !root.history || !root.history.canRedo })
+            onClicked: root.history.redo()
+        }
+        Column {
+            id: hints
+            visible: tileView.hintW > 190 * root.unit
+            x: 3 * (tileView.cellW + tileView.gap) + 14 * root.unit
+            width: tileView.hintW - 20 * root.unit
+            anchors.verticalCenter: parent.verticalCenter
+            spacing: 3 * root.unit
+            Repeater {
+                model: [{ icon: "open_with", text: "ドラッグで移動" },
+                        { icon: "open_in_full", text: "右下の角で大きさを変える" },
+                        { icon: "touch_app", text: "押すと 設定・複製・削除" }]
+                Row {
+                    required property var modelData
+                    spacing: 8 * root.unit
+                    MaterialIcon { anchors.verticalCenter: parent.verticalCenter; name: modelData.icon; size: 21 * root.unit; color: Theme.accent }
+                    Text {
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: hints.width - 29 * root.unit
+                        fontSizeMode: Text.HorizontalFit; minimumPixelSize: 9
+                        font.family: Theme.fontFamily; font.pixelSize: 18 * root.unit; color: Theme.textPrimary
+                        text: modelData.text
+                    }
+                }
+            }
+        }
+        DockTile {
+            anchors.right: parent.right
+            width: tileView.cellW; height: parent.height
+            info: ({ icon: "more_horiz", text: "その他", on: root.moreOpen })
+            onClicked: root.moreOpen = !root.moreOpen
+        }
+    }
+
+    // ---- 「その他」 ----
+    MouseArea {   // 外を押したら閉じる
+        visible: root.moreOpen
+        x: -4000; y: -4000; width: 9000; height: 9000
+        onClicked: root.moreOpen = false
+    }
+    Panel {
+        id: more
+        visible: root.moreOpen
+        anchors.right: parent.right
+        y: root.menuBelow ? root.height + 8 * root.unit : -height - 8 * root.unit
+        width: Math.min(root.width, 540 * root.unit)
+        height: moreColumn.height + 20 * root.unit
+        radius: Theme.radius + 8
+        border.width: 2
+        border.color: Theme.accent
+        MouseArea { anchors.fill: parent }
+        component MoreRow: Rectangle {
+            id: moreRow
+            property string icon: ""
+            property string text: ""
+            property bool on: false
+            property bool danger: false
+            signal clicked()
+            readonly property color tone: danger ? Theme.error : Theme.accent
+            width: moreColumn.width
+            height: 62 * root.unit
+            radius: Theme.radius + 2
+            color: Theme.mix(Theme.panel, tone, moreMouse.pressed ? 0.35 : on ? 0.16 : 0)
+            border.width: on ? 2 : 0
+            border.color: tone
+            MaterialIcon { id: moreIcon; x: 14 * root.unit; anchors.verticalCenter: parent.verticalCenter; name: moreRow.icon; size: 30 * root.unit; color: moreRow.tone }
+            Text {
+                anchors { left: moreIcon.right; leftMargin: 14 * root.unit; right: parent.right; rightMargin: 10 * root.unit; verticalCenter: parent.verticalCenter }
+                fontSizeMode: Text.HorizontalFit; minimumPixelSize: 9
+                font.family: Theme.fontFamily; font.pixelSize: 21 * root.unit; font.bold: true; color: Theme.textPrimary
+                text: moreRow.text
+            }
+            MouseArea { id: moreMouse; anchors.fill: parent; onClicked: moreRow.clicked() }
+        }
+        Column {
+            id: moreColumn
+            x: 10 * root.unit; y: 10 * root.unit
+            width: parent.width - 2 * x
+            spacing: 4 * root.unit
+            MoreRow {
+                icon: "library_add_check"; text: "複数選んで、まとめて変える"; on: root.multiSelect
+                onClicked: { root.moreOpen = false; root.multiSelectRequested(!root.multiSelect) }
+            }
+            Item {
+                width: parent.width; height: 62 * root.unit
+                MaterialIcon { id: lookIcon; x: 14 * root.unit; anchors.verticalCenter: parent.verticalCenter; name: "opacity"; size: 30 * root.unit; color: Theme.accent }
+                Text {
+                    anchors { left: lookIcon.right; leftMargin: 14 * root.unit; right: lookRow.left; rightMargin: 8 * root.unit; verticalCenter: parent.verticalCenter }
+                    fontSizeMode: Text.HorizontalFit; minimumPixelSize: 9
+                    font.family: Theme.fontFamily; font.pixelSize: 21 * root.unit; font.bold: true; color: Theme.textPrimary
+                    text: "中身の見せ方"
+                }
+                Row {
+                    id: lookRow
+                    anchors { right: parent.right; verticalCenter: parent.verticalCenter }
+                    spacing: 6 * root.unit
+                    Repeater {
+                        model: [{ id: "normal", text: "普通" }, { id: "half", text: "半透明" }, { id: "frame", text: "枠だけ" }]
+                        BarButton {
+                            required property var modelData
+                            text: modelData.text
+                            tone: root.editLook === modelData.id ? "accent" : "normal"
+                            onClicked: root.editLookRequested(modelData.id)
+                        }
+                    }
+                }
+            }
+            MoreRow { visible: !root.placeOnly && root.pages !== null; icon: "image"; text: "飾りの画像を置く"; onClicked: root.panelModeRequested("decor") }
+            MoreRow { visible: !root.placeOnly; icon: "palette"; text: "見た目(テーマ・背景など)を変える"; onClicked: { root.moreOpen = false; root.lookRequested() } }
+            MoreRow {
+                icon: "restart_alt"; danger: true; on: root.confirmReset
+                text: root.confirmReset ? "もう一度押すと、初期配置に戻します" : "初期配置に戻す"
+                onClicked: {
+                    if (!root.confirmReset) { root.confirmReset = true; resetTimer.restart(); return }
+                    root.moreOpen = false
+                    if (root.area) root.area.resetLayout()
+                }
             }
         }
     }

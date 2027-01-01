@@ -1,5 +1,8 @@
 # OpenCruise 専用 OS(Yocto 6.0 "wrynose")
 
+**Windows(WSL)でビルドするなら、[ビルド管理](../tools/build-manager/README.md)(`OpenCruiseBuild.exe`)が簡単です。**
+アプリの更新で足りるか OS の更新が要るかを自動で決めて、ビルド・保存・USB 作り・公開まで 1 つの画面でできます。下は、端末から使うときの説明です。
+
 `scripts/build-os.sh` が、PC の準備・レイヤーの取得・設定・ビルド・USB への書き込みまでを質問形式で行います。
 
 ```

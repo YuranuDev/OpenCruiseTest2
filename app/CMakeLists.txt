@@ -226,6 +226,7 @@ qt_add_qml_module(opencruise
         qml/widgets/framework/WidgetHost.qml
         qml/widgets/framework/WidgetArea.qml
         qml/widgets/framework/WidgetEditBar.qml
+        qml/widgets/framework/WidgetActionMenu.qml
         qml/widgets/framework/EditDoneButton.qml
         qml/widgets/framework/EditHistory.qml
         qml/widgets/decoration/DecorationStore.qml

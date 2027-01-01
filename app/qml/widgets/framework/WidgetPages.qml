@@ -95,6 +95,7 @@ Item {
     property bool multiSelect: false
 
     signal settingsRequested(Item area, string wid)
+    signal editRequested()             // 長押しされた(編集モードに入ってほしい)
     signal pickerRequested(var cell)   // cell: 押した空きマス { col, row }(ボタンから開いたときは null)
 
     // ---- 元に戻す・やり直す(編集モードの間だけ) ----
@@ -406,6 +407,8 @@ Item {
         anchors.fill: parent
         property real startX: 0
         property real startY: 0
+        pressAndHoldInterval: 500
+        onPressAndHold: (mouse) => { if (!root.editMode && Math.hypot(mouse.x - startX, mouse.y - startY) < 12 * Theme.uiScale) root.editRequested() }
         onPressed: (mouse) => { startX = mouse.x; startY = mouse.y }
         onReleased: (mouse) => {
             const dx = mouse.x - startX, dy = mouse.y - startY
@@ -446,6 +449,7 @@ Item {
                 visible: index === root.current || (slideAnim.running && Math.abs(index - root.current) <= 1)
                 onSettingsRequested: (wid) => root.settingsRequested(pageArea, wid)
                 onPickerRequested: (cell) => root.pickerRequested(cell)
+                onEditRequested: root.editRequested()
                 // ページを並び替えて index が変わっても、読み直さずにそのまま使う(保存先の index だけ変わる)
             }
         }

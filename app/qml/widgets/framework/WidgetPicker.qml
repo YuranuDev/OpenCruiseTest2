@@ -1,9 +1,10 @@
-// ウィジェットの追加パネル。ジャンルごとのタブに、追加できるウィジェットをタイルのグリッドで並べる(WidgetRegistry の定義から自動生成)。
-// タイルをタップすると、エリア(今のページ)の空いている最初の場所に置かれ、パネルが閉じる(置ける場所が無ければパネルの下に知らせる)。「初期配置に戻す」は 2 回押しで実行する
-// (全ページが初期配置に戻る)。「車両」では一覧の上のスイッチで、メーターとグラフを切り替えて追加できる。
-// 数が多い「車両」は、分類(基本・エンジン・燃料・吸気…。WidgetRegistry.vehicleSections)ごとに見出しを付けて並べ、
-// 上のチップで分類を絞り込める。今データが来ていない計測値(このECUでは出ない項目・データ元なし)のものは、
-// 分類に関係なく最後の「データなし」の見出しの下にまとめる。
+// ウィジェットの追加パネル。画面の下から出て(加速計測の画面では上から)、置き場所を見ながら足せる。
+//   置きたい所へドラッグすると、そこに入る(WidgetArea.dropUpdate / dropEnd が、入る所を見せる)。
+//   押すだけでも、空いている所に入る(空いているマスを押して開いたときは、そのマス)。入った所は少しの間光る。
+//   足しても閉じないので、続けて足せる。「閉じる」か「完了」で閉じる。置ける場所が無ければ、ほかのページを案内する。
+// 一覧はジャンルのタブごと(WidgetRegistry の定義から自動生成)。横に送る。「車両」では、メーターとグラフを切り替えられ、
+// 分類(基本・エンジン・燃料・吸気…。WidgetRegistry.vehicleSections)で絞り込める。今データが来ていない計測値のものは、最後に薄く並べる。
+// 開いている間、置き場所がパネルに隠れないように縮めるのは、画面の側で行う(height から sheetHeight を引いた所に収める)。
 import QtQuick
 import OpenCruise
 
@@ -17,7 +18,9 @@ Item {
     property var extraGenres: []     // この画面でだけ出すジャンル(加速計測。先頭に並べる)
     readonly property var genres: extraGenres.concat(WidgetRegistry.genres)
     property string genre: genres[0].id
-    property bool confirmReset: false
+    property bool atTop: false       // 画面の上から出す(置き場所が下にある画面)
+    property real sheetHeight: Math.min(316 * unit, height * 0.5)
+    readonly property real unit: Theme.uiScale
     // 「車載連携」の一覧: "gauge"(メーター) / "graph"(グラフ)
     property string vehicleMode: "gauge"
     readonly property bool showVehicleSwitch: genre === "vehicle"
@@ -27,7 +30,7 @@ Item {
     property bool showNoData: true
     // 分類での絞り込み(「車両」だけ。"" = すべて)
     property string sectionFilter: ""
-    onGenreChanged: sectionFilter = ""
+    onGenreChanged: { sectionFilter = ""; noSpaceShown = false }
     readonly property var sectionList: WidgetRegistry.vehicleSections
     // 見出しごとのまとまり: [{ title, icon, noData, items }]。データが無いものは最後にまとめる
     // 宣言的な束縛にはしない: データの有無(entryHasData)は車両の値(回転数・ECU の revision など)を読むので、束縛にすると
@@ -58,8 +61,53 @@ Item {
     }
     onOpenChanged: {
         if (open) rebuildBlocks()
-        else noSpaceShown = false
+        else { noSpaceShown = false; cell = null; stopDrag() }
     }
+    // 一覧に並べる形(見出しごとのまとまりを 1 列にする)
+    readonly property var flat: { const l = []; for (const b of blocks) for (const e of b.items) l.push({ e: e, noData: b.noData }); return l }
+
+    // 置き場所に、開いていること・次に入るマスを知らせる
+    property Item boundArea: null
+    function syncArea() {
+        const a = open ? area : null
+        if (boundArea && boundArea !== a) { boundArea.dropCancel(); boundArea.picking = false; boundArea.targetCell = null }
+        boundArea = a
+        if (!a) return
+        a.clearSelection()
+        a.picking = true
+        a.targetCell = cell
+    }
+    onAreaChanged: { cell = null; noSpaceShown = false; if (open) syncArea() }
+    onCellChanged: if (boundArea) boundArea.targetCell = cell
+    Component.onDestruction: if (boundArea) { boundArea.picking = false; boundArea.targetCell = null }
+
+    // ---- ドラッグ ----
+    property var dragEntry: null
+    property real dragX: 0
+    property real dragY: 0
+    property bool dragFits: false
+    readonly property bool overSheet: atTop ? dragY < panel.y + panel.height : dragY > panel.y
+    function dragTo(entry, x, y) {
+        dragEntry = entry
+        dragX = x; dragY = y
+        if (!area) return
+        if (overSheet) { area.dropCancel(); dragFits = false; return }
+        const p = area.mapFromItem(root, x, y)
+        dragFits = area.dropUpdate(entry.type, p.x, p.y)
+    }
+    function dropNow() {
+        const entry = dragEntry
+        if (!entry) return
+        const inside = !overSheet
+        dragEntry = null
+        if (!area) return
+        if (area.dropEnd(entry.type, entry.config)) { cell = null; noSpaceShown = false }
+        else if (inside) {
+            const p = area.mapFromItem(root, dragX, dragY)
+            if (p.x >= 0 && p.y >= 0 && p.x <= area.width && p.y <= area.height) showNoSpace(entry)
+        }
+    }
+    function stopDrag() { if (dragEntry && area) area.dropCancel(); dragEntry = null }
     onEntriesChanged: rebuildBlocks()
     onSectionFilterChanged: rebuildBlocks()
     onShowNoDataChanged: rebuildBlocks()
@@ -67,10 +115,8 @@ Item {
     // データの有無は値が来るたびに変わりうるので、開いている間だけ 2 秒ごとに見直す(並びが変わったときだけ入れ替わる)
     Timer { interval: 2000; repeat: true; running: root.open && root.showVehicleSwitch; onTriggered: root.rebuildBlocks() }
 
-    readonly property real unit: Theme.uiScale
-
-    function show(at) { cell = at || null; confirmReset = false; noSpaceShown = false; open = true; rebuildBlocks() }
-    // 置ける場所が無くて追加できなかったとき、パネルの下に知らせる(画面上部の通知は、ほかの通知
+    function show(at) { cell = at || null; noSpaceShown = false; open = true; rebuildBlocks(); syncArea() }
+    // 置ける場所が無くて追加できなかったとき、パネルに知らせる(画面上部の通知は、ほかの通知
     // (車両異常の警告など)に紛れて気づきにくく、「押しても何も起きない」ように見えていたため)
     property bool noSpaceShown: false
     // そのときに「新しいページに置く」「空きのあるページに置く」を選べるように、押したもの(pending)を覚えておく
@@ -84,10 +130,10 @@ Item {
         noSpaceTimer.restart()
     }
     Timer { id: noSpaceTimer; interval: 15000; onTriggered: root.noSpaceShown = false }
-    // 今のページへ追加する
+    // 今のページの空きへ追加する
     function add(entry) {
         if (!area) { console.warn("[widgets] picker has no target page"); return }
-        if (area.addWidget(entry.type, entry.config, cell)) close()
+        if (area.addWidget(entry.type, entry.config, cell)) { cell = null; noSpaceShown = false }
         else showNoSpace(entry)
     }
     // ほかのページ(newPage なら新しく作る)へ移って追加する
@@ -99,416 +145,286 @@ Item {
         cell = null
         noSpaceShown = false
         const a = pages.areaAt(pages.current)
-        if (a && a.addWidget(entry.type, entry.config, null)) close()
+        if (a) a.addWidget(entry.type, entry.config, null)
+    }
+    function close() { open = false; syncArea() }
+
+    // ---- 絞り込みのボタン ----
+    component Chip: Rectangle {
+        id: chip
+        property string icon: ""
+        property string text: ""
+        property bool on: false
+        signal clicked()
+        width: chipRow.implicitWidth + 30 * root.unit
+        height: 46 * root.unit
+        radius: height / 2
+        color: Theme.mix(Theme.panel, Theme.accent, chipMouse.pressed ? 0.35 : on ? 0.25 : 0)
+        border.width: on ? 2 : 1
+        border.color: on ? Theme.accent : Theme.panelBorder
+        Row {
+            id: chipRow
+            anchors.centerIn: parent
+            spacing: 6 * root.unit
+            MaterialIcon { visible: chip.icon !== ""; anchors.verticalCenter: parent.verticalCenter; name: chip.icon; size: 24 * root.unit; color: Theme.accent }
+            Text {
+                anchors.verticalCenter: parent.verticalCenter
+                font.family: Theme.fontFamily; font.pixelSize: 18 * root.unit; font.bold: chip.on; color: Theme.textPrimary
+                text: chip.text
+            }
+        }
+        MouseArea { id: chipMouse; anchors.fill: parent; onClicked: chip.clicked() }
+    }
+    // ウィジェット 1 つの札
+    component Card: Rectangle {
+        id: card
+        property var entry: null
+        property bool noData: false
+        property bool pressed: false
+        radius: Theme.radius + 4
+        opacity: noData ? 0.55 : 1
+        color: Theme.mix(Theme.panel, Theme.accent, pressed ? 0.3 : 0.05)
+        border.width: pressed ? 2 : 1
+        border.color: pressed ? Theme.accent : Theme.panelBorder
+        MaterialIcon {
+            id: cardIcon
+            anchors { left: parent.left; leftMargin: 12 * root.unit; verticalCenter: parent.verticalCenter }
+            name: card.entry ? card.entry.icon : ""
+            size: 36 * root.unit
+            color: card.noData ? Theme.textSecondary : Theme.accent
+        }
+        Column {
+            anchors { left: cardIcon.right; leftMargin: 10 * root.unit; right: parent.right; rightMargin: 8 * root.unit; verticalCenter: parent.verticalCenter }
+            Text {
+                width: parent.width; elide: Text.ElideRight
+                fontSizeMode: Text.HorizontalFit; minimumPixelSize: 10
+                font.family: Theme.fontFamily; font.bold: true; font.pixelSize: 19 * root.unit; color: Theme.textPrimary
+                text: card.entry ? card.entry.name : ""
+            }
+            Text {
+                width: parent.width; elide: Text.ElideRight
+                font.family: Theme.fontFamily; font.pixelSize: 14 * root.unit
+                color: card.entry && card.entry.mock && !card.noData ? Theme.warn : Theme.textSecondary
+                text: !card.entry ? "" : card.noData ? "データなし" : (card.entry.mock ? "モック ・ " : "") + card.entry.description
+            }
+        }
     }
 
-    function close() { open = false }
-
-    visible: scrim.opacity > 0
-
-    Rectangle {
-        id: scrim
-        anchors.fill: parent
-        color: "black"
-        opacity: root.open ? 0.55 : 0
-        Behavior on opacity { NumberAnimation { duration: 200 } }
-        MouseArea { anchors.fill: parent; enabled: root.open; onClicked: root.close() }
-    }
+    visible: open || slide.running
+    enabled: open
 
     Panel {   // テーマに合わせた面(クラシックはグラデーションとハイライト)
         id: panel
-        anchors.centerIn: parent
-        width: Math.min(parent.width - 2 * Theme.margin, 980 * root.unit)
-        height: Math.min(parent.height - 2 * Theme.margin, 700 * root.unit)
+        x: 0
+        width: parent.width
+        height: root.sheetHeight
+        property real hidden: root.open ? 0 : 1
+        Behavior on hidden { NumberAnimation { id: slide; duration: 220; easing.type: Easing.OutCubic } }
+        y: root.atTop ? -height * hidden : root.height - height * (1 - hidden)
         radius: Theme.radius + 8
         color: Theme.panel
         border.color: Theme.panelBorder
-        scale: root.open ? 1 : 0.92
-        opacity: root.open ? 1 : 0
-        Behavior on scale { NumberAnimation { duration: 220; easing.type: Easing.OutCubic } }
-        Behavior on opacity { NumberAnimation { duration: 200 } }
-
         MouseArea { anchors.fill: parent }
 
-        // ---- 上段: タイトルとジャンルのタブ ----
-        Item {
-            id: head
-            anchors { top: parent.top; left: parent.left; right: parent.right
-                      leftMargin: Theme.margin * 1.5; rightMargin: Theme.margin * 1.5 }
-            height: 168 * root.unit
-
-            Text {
-                anchors { top: parent.top; topMargin: 18 * root.unit; left: parent.left }
-                font.family: Theme.fontFamily
-                font.bold: true
-                font.pixelSize: 30 * root.unit
-                color: Theme.textPrimary
-                text: "ウィジェットを追加"
-            }
-            Row {
-                id: tabs
-                anchors { bottom: parent.bottom; bottomMargin: 14 * root.unit; left: parent.left; right: parent.right }
-                spacing: Theme.margin * 0.6
-                readonly property real cellW: (width - spacing * (root.genres.length - 1)) / root.genres.length
-
-                Repeater {
-                    model: root.genres
-                    Rectangle {
-                        required property var modelData
-                        readonly property bool on: root.genre === modelData.id
-                        width: tabs.cellW
-                        height: 76 * root.unit
-                        radius: Theme.radius
-                        color: Theme.mix(Theme.panel, Theme.accent, tabMouse.pressed ? 0.35 : (on ? 0.14 : 0))
-                        border.width: on ? 2 : 1
-                        border.color: on ? Theme.accent : Theme.panelBorder
-                        Behavior on border.color { ColorAnimation { duration: 150 } }
-
-                        Row {
-                            id: tabRow
-                            anchors.centerIn: parent
-                            spacing: 6 * root.unit
-                            MaterialIcon {
-                                id: tabIcon
-                                anchors.verticalCenter: parent.verticalCenter
-                                name: modelData.icon
-                                size: 28 * root.unit
-                                color: Theme.accent
-                            }
-                            Text {
-                                anchors.verticalCenter: parent.verticalCenter
-                                font.family: Theme.fontFamily
-                                font.bold: true
-                                // 長い名前(「Android Auto連携」など)は、ボタンの幅に収まる大きさまで小さくする
-                                width: Math.min(implicitWidth, tabs.cellW - tabIcon.width - tabRow.spacing - 16 * root.unit)
-                                fontSizeMode: Text.HorizontalFit
-                                minimumPixelSize: 10
-                                font.pixelSize: 19 * root.unit
-                                color: Theme.textPrimary
-                                text: modelData.name
-                            }
-                        }
-                        MouseArea { id: tabMouse; anchors.fill: parent; onClicked: root.genre = modelData.id }
-                    }
-                }
-            }
-        }
-
-        // ---- 中段: そのジャンルのウィジェット(タイルを並べたグリッド。分類ごとに見出し。データが無いものは最後) ----
-        Flickable {
-            id: flick
-            anchors { top: head.bottom; bottom: foot.top; left: parent.left; right: parent.right
-                      leftMargin: Theme.margin * 1.5; rightMargin: Theme.margin * 1.5 }
-            clip: true
-            contentWidth: width
-            contentHeight: list.height + Theme.margin
-            boundsBehavior: Flickable.StopAtBounds
-            interactive: contentHeight > height
-
-            Column {
-                id: list
-                width: flick.width
-                spacing: Theme.margin * 0.6
-
-                // 「車両」だけ: メーター / グラフの切り替えと、分類で絞り込むチップ
-                Item {
-                    visible: root.showVehicleSwitch
-                    width: list.width
-                    height: 60 * root.unit
+        // ---- ジャンルのタブと「閉じる」 ----
+        Row {
+            id: tabs
+            anchors { left: parent.left; right: closeButton.left; top: parent.top; margins: 12 * root.unit }
+            height: 56 * root.unit
+            spacing: 8 * root.unit
+            readonly property real cellW: (width - spacing * (root.genres.length - 1)) / root.genres.length
+            Repeater {
+                model: root.genres
+                Rectangle {
+                    required property var modelData
+                    readonly property bool on: root.genre === modelData.id
+                    width: tabs.cellW
+                    height: tabs.height
+                    radius: Theme.radius
+                    color: Theme.mix(Theme.panel, Theme.accent, tabMouse.pressed ? 0.35 : (on ? 0.18 : 0))
+                    border.width: on ? 2 : 1
+                    border.color: on ? Theme.accent : Theme.panelBorder
                     Row {
-                        spacing: Theme.margin * 0.6
-                        Repeater {
-                            model: [{ id: "gauge", label: "メーター", icon: "mdi:gauge" },
-                                    { id: "graph", label: "グラフ", icon: "show_chart" }]
-                            Rectangle {
-                                required property var modelData
-                                readonly property bool on: root.vehicleMode === modelData.id
-                                width: 200 * root.unit
-                                height: 60 * root.unit
-                                radius: height / 2
-                                color: on ? Theme.accentFill : Theme.mix(Theme.panel, Theme.accent, modeMouse.pressed ? 0.3 : 0)
-                                border.width: on ? 2 : 1
-                                border.color: on ? Theme.accent : Theme.panelBorder
-                                Row {
-                                    anchors.centerIn: parent
-                                    spacing: 8 * root.unit
-                                    MaterialIcon {
-                                        anchors.verticalCenter: parent.verticalCenter
-                                        name: modelData.icon
-                                        size: 28 * root.unit
-                                        color: parent.parent.on ? Theme.textOnAccent : Theme.accent
-                                    }
-                                    Text {
-                                        anchors.verticalCenter: parent.verticalCenter
-                                        font.family: Theme.fontFamily
-                                        font.bold: true
-                                        font.pixelSize: 21 * root.unit
-                                        color: parent.parent.on ? Theme.textOnAccent : Theme.textPrimary
-                                        text: modelData.label
-                                    }
-                                }
-                                MouseArea { id: modeMouse; anchors.fill: parent; onClicked: root.vehicleMode = modelData.id }
-                            }
+                        id: tabRow
+                        anchors.centerIn: parent
+                        spacing: 6 * root.unit
+                        MaterialIcon { id: tabIcon; anchors.verticalCenter: parent.verticalCenter; name: modelData.icon; size: 26 * root.unit; color: Theme.accent }
+                        Text {
+                            anchors.verticalCenter: parent.verticalCenter
+                            // 長い名前(「Android Auto連携」など)は、ボタンの幅に収まる大きさまで小さくする
+                            width: Math.min(implicitWidth, tabs.cellW - tabIcon.width - tabRow.spacing - 12 * root.unit)
+                            fontSizeMode: Text.HorizontalFit; minimumPixelSize: 9
+                            font.family: Theme.fontFamily; font.bold: true; font.pixelSize: 19 * root.unit; color: Theme.textPrimary
+                            text: modelData.name
                         }
                     }
-                    // データが来ていないものを出す / 隠す
-                    Rectangle {
-                        anchors { right: parent.right; verticalCenter: parent.verticalCenter }
-                        width: noDataRow.implicitWidth + 32 * root.unit
-                        height: 46 * root.unit
-                        radius: height / 2
-                        color: Theme.mix(Theme.panel, Theme.accent, noDataMouse.pressed ? 0.2 : 0)
-                        border.width: 1
-                        border.color: root.showNoData ? Theme.panelBorder : Theme.accent
-                        Row {
-                            id: noDataRow
-                            anchors.centerIn: parent
-                            spacing: 6 * root.unit
-                            MaterialIcon {
-                                anchors.verticalCenter: parent.verticalCenter
-                                name: root.showNoData ? "visibility" : "visibility_off"
-                                size: 22 * root.unit
-                                color: root.showNoData ? Theme.textSecondary : Theme.accent
-                            }
-                            Text {
-                                anchors.verticalCenter: parent.verticalCenter
-                                font.family: Theme.fontFamily
-                                font.pixelSize: 18 * root.unit
-                                color: Theme.textPrimary
-                                text: root.showNoData ? "データなしも表示" : "データなしを隠す"
-                            }
-                        }
-                        MouseArea { id: noDataMouse; anchors.fill: parent; onClicked: root.showNoData = !root.showNoData }
-                    }
+                    MouseArea { id: tabMouse; anchors.fill: parent; onClicked: root.genre = modelData.id }
                 }
-                Flow {
-                    visible: root.showVehicleSwitch
-                    width: list.width
+            }
+        }
+        RaceButton {
+            id: closeButton
+            anchors { right: parent.right; rightMargin: 12 * root.unit; verticalCenter: tabs.verticalCenter }
+            height: 56 * root.unit
+            filled: true
+            text: "閉じる"
+            onClicked: root.close()
+        }
+
+        // ---- 使い方(「車両」では、メーター / グラフの切り替えと、分類の絞り込み) ----
+        Item {
+            id: filters
+            anchors { left: parent.left; right: parent.right; top: tabs.bottom; margins: 12 * root.unit; topMargin: 8 * root.unit }
+            height: 46 * root.unit
+            Text {
+                visible: !root.showVehicleSwitch
+                anchors { left: parent.left; right: parent.right; verticalCenter: parent.verticalCenter }
+                elide: Text.ElideRight
+                font.family: Theme.fontFamily; font.pixelSize: 19 * root.unit; color: Theme.textSecondary
+                text: root.cell ? "押すと、選んだマスに入ります。置きたい所へドラッグしても入れられます"
+                                : "置きたい所へドラッグしてください。押すだけでも、空いている所に入ります"
+            }
+            Flickable {
+                visible: root.showVehicleSwitch
+                anchors.fill: parent
+                clip: true
+                contentWidth: chips.width
+                flickableDirection: Flickable.HorizontalFlick
+                boundsBehavior: Flickable.StopAtBounds
+                Row {
+                    id: chips
                     spacing: 8 * root.unit
+                    Chip { icon: "mdi:gauge"; text: "メーター"; on: root.vehicleMode === "gauge"; onClicked: root.vehicleMode = "gauge" }
+                    Chip { icon: "show_chart"; text: "グラフ"; on: root.vehicleMode === "graph"; onClicked: root.vehicleMode = "graph" }
+                    Rectangle { width: 2; height: 30 * root.unit; anchors.verticalCenter: parent.verticalCenter; color: Theme.panelBorder }
+                    Chip { text: "すべて"; on: root.sectionFilter === ""; onClicked: root.sectionFilter = "" }
                     Repeater {
-                        model: [{ id: "", title: "すべて" }].concat(root.sectionList)
-                        Rectangle {
-                            required property var modelData
-                            readonly property bool on: root.sectionFilter === modelData.id
-                            width: chipText.implicitWidth + 32 * root.unit
-                            height: 46 * root.unit
-                            radius: height / 2
-                            color: on ? Theme.mix(Theme.panel, Theme.accent, 0.3) : Theme.mix(Theme.panel, Theme.accent, chipMouse.pressed ? 0.2 : 0)
-                            border.width: on ? 2 : 1
-                            border.color: on ? Theme.accent : Theme.panelBorder
-                            Text {
-                                id: chipText
-                                anchors.centerIn: parent
-                                font.family: Theme.fontFamily
-                                font.pixelSize: 18 * root.unit
-                                font.bold: parent.on
-                                color: Theme.textPrimary
-                                text: modelData.title
-                            }
-                            MouseArea { id: chipMouse; anchors.fill: parent; onClicked: root.sectionFilter = modelData.id }
-                        }
+                        model: root.sectionList
+                        Chip { required property var modelData; text: modelData.title; on: root.sectionFilter === modelData.id; onClicked: root.sectionFilter = modelData.id }
                     }
-                }
-
-                // 分類ごとの見出し + タイルのグリッド
-                Repeater {
-                    model: root.blocks
-                    Column {
-                        id: block
-                        required property var modelData
-                        width: list.width
-                        spacing: Theme.margin * 0.5
-                        Row {
-                            visible: block.modelData.title !== ""
-                            spacing: 8 * root.unit
-                            topPadding: 6 * root.unit
-                            MaterialIcon {
-                                anchors.verticalCenter: parent.verticalCenter
-                                name: block.modelData.icon
-                                size: 24 * root.unit
-                                color: block.modelData.noData ? Theme.textSecondary : Theme.accent
-                            }
-                            Text {
-                                anchors.verticalCenter: parent.verticalCenter
-                                font.family: Theme.fontFamily
-                                font.bold: true
-                                font.pixelSize: 20 * root.unit
-                                color: Theme.textSecondary
-                                text: block.modelData.title + "(" + block.modelData.items.length + ")"
-                            }
-                        }
-                        Grid {
-                            id: grid
-                            readonly property int cols: Math.max(2, Math.floor((list.width + spacing) / (210 * root.unit + spacing)))
-                            readonly property real cellW: (list.width - spacing * (cols - 1)) / cols
-                            columns: cols
-                            spacing: Theme.margin * 0.5
-                            Repeater {
-                                model: block.modelData.items
-                                Rectangle {
-                                    required property var modelData
-                                    width: grid.cellW
-                                    height: 176 * root.unit
-                                    radius: Theme.radius + 4
-                                    opacity: block.modelData.noData ? 0.6 : 1
-                                    color: Theme.mix(Theme.panel, Theme.accent, cardMouse.pressed ? 0.3 : 0.04)
-                                    border.width: cardMouse.pressed ? 2 : 1
-                                    border.color: cardMouse.pressed ? Theme.accent : Theme.panelBorder
-                                    scale: cardMouse.pressed ? 0.97 : 1
-                                    Behavior on scale { NumberAnimation { duration: 90; easing.type: Easing.OutCubic } }
-
-                                    MaterialIcon {
-                                        id: cardIcon
-                                        anchors { top: parent.top; topMargin: 16 * root.unit; horizontalCenter: parent.horizontalCenter }
-                                        name: modelData.icon
-                                        size: 50 * root.unit
-                                        color: block.modelData.noData ? Theme.textSecondary : Theme.accent
-                                    }
-                                    // 右上: モック / データなし
-                                    Rectangle {
-                                        visible: modelData.mock || block.modelData.noData
-                                        anchors { top: parent.top; right: parent.right; margins: 8 * root.unit }
-                                        width: tag.implicitWidth + 12
-                                        height: tag.implicitHeight + 4
-                                        radius: height / 2
-                                        color: "transparent"
-                                        border.color: block.modelData.noData ? Theme.textSecondary : Theme.warn
-                                        Text {
-                                            id: tag
-                                            anchors.centerIn: parent
-                                            font.family: Theme.fontFamily
-                                            text: block.modelData.noData ? "データなし" : "モック"
-                                            color: block.modelData.noData ? Theme.textSecondary : Theme.warn
-                                            font.pixelSize: 12 * root.unit
-                                        }
-                                    }
-                                    Text {
-                                        id: cardName
-                                        anchors { top: cardIcon.bottom; topMargin: 8 * root.unit; left: parent.left; right: parent.right
-                                                  leftMargin: 10 * root.unit; rightMargin: 10 * root.unit }
-                                        horizontalAlignment: Text.AlignHCenter
-                                        font.family: Theme.fontFamily
-                                        font.bold: true
-                                        font.pixelSize: 21 * root.unit
-                                        color: Theme.textPrimary
-                                        elide: Text.ElideRight
-                                        text: modelData.name
-                                    }
-                                    Text {
-                                        anchors { top: cardName.bottom; topMargin: 4 * root.unit; left: parent.left; right: parent.right
-                                                  leftMargin: 10 * root.unit; rightMargin: 10 * root.unit }
-                                        horizontalAlignment: Text.AlignHCenter
-                                        font.family: Theme.fontFamily
-                                        font.pixelSize: 15 * root.unit
-                                        color: Theme.textSecondary
-                                        wrapMode: Text.WordWrap
-                                        maximumLineCount: 2
-                                        elide: Text.ElideRight
-                                        text: modelData.description
-                                    }
-                                    MouseArea {
-                                        id: cardMouse
-                                        anchors.fill: parent
-                                        onClicked: root.add(modelData)
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-                Text {
-                    visible: root.blocks.length === 0
-                    width: list.width
-                    horizontalAlignment: Text.AlignHCenter
-                    topPadding: 40 * root.unit
-                    font.family: Theme.fontFamily
-                    font.pixelSize: 20 * root.unit
-                    color: Theme.textSecondary
-                    text: "この分類のウィジェットはありません"
+                    Rectangle { width: 2; height: 30 * root.unit; anchors.verticalCenter: parent.verticalCenter; color: Theme.panelBorder }
+                    Chip { icon: root.showNoData ? "visibility" : "visibility_off"; text: root.showNoData ? "データなしも表示" : "データなしを隠す"; onClicked: root.showNoData = !root.showNoData }
                 }
             }
         }
 
-        // ---- 追加できなかったときの知らせ(下段のすぐ上) ----
+        // ---- 札(2 段。横に送る) ----
+        GridView {
+            id: cards
+            anchors { left: parent.left; right: parent.right; top: filters.bottom; bottom: parent.bottom; margins: 12 * root.unit; topMargin: 8 * root.unit; bottomMargin: 14 * root.unit }
+            clip: true
+            flow: GridView.FlowTopToBottom
+            flickableDirection: Flickable.HorizontalFlick
+            boundsBehavior: Flickable.StopAtBounds
+            interactive: contentWidth > width
+            readonly property int rows: Math.max(1, Math.min(3, Math.floor(height / (68 * root.unit))))
+            cellHeight: Math.floor(height / rows)
+            cellWidth: 238 * root.unit
+            cacheBuffer: 800
+            model: root.flat.length
+            WheelHandler {   // マウスのホイールでも横に送る
+                onWheel: (e) => cards.contentX = Math.max(0, Math.min(Math.max(0, cards.contentWidth - cards.width), cards.contentX - (e.angleDelta.y || e.angleDelta.x)))
+            }
+            delegate: Item {
+                id: cardCell
+                required property int index
+                readonly property var info: root.flat[index] || ({ e: null, noData: false })
+                width: cards.cellWidth; height: cards.cellHeight
+                Card {
+                    anchors { fill: parent; rightMargin: 8 * root.unit; bottomMargin: 8 * root.unit }
+                    entry: cardCell.info.e
+                    noData: cardCell.info.noData
+                    pressed: cardMouse.pressed
+                }
+                // 横に動かすと一覧を送り、縦(置き場所の方)に動かすか長押しすると、つかんで運べる
+                MouseArea {
+                    id: cardMouse
+                    anchors { fill: parent; rightMargin: 8 * root.unit; bottomMargin: 8 * root.unit }
+                    property real px: 0
+                    property real py: 0
+                    property bool carrying: false
+                    property var held: null
+                    preventStealing: carrying
+                    pressAndHoldInterval: 350
+                    function carry(mx, my) {
+                        const p = mapToItem(root, mx, my)
+                        root.dragTo(held, p.x, p.y)
+                    }
+                    onPressed: (m) => { px = m.x; py = m.y; carrying = false; held = cardCell.info.e }
+                    onPressAndHold: (m) => { if (held) { carrying = true; carry(m.x, m.y) } }
+                    onPositionChanged: (m) => {
+                        const dx = Math.abs(m.x - px), dy = Math.abs(m.y - py)
+                        // 横に送る必要が無いときは、どの向きでもつかめる
+                        if (!carrying && held && Math.hypot(dx, dy) > 12 * root.unit
+                                && (cards.contentWidth <= cards.width || dy > dx * 0.7)) carrying = true
+                        if (carrying) carry(m.x, m.y)
+                    }
+                    onReleased: if (carrying) { root.dropNow(); carrying = false; held = null }
+                    onCanceled: { root.stopDrag(); carrying = false; held = null }
+                    onClicked: if (held) root.add(held)
+                }
+            }
+            Text {
+                visible: root.flat.length === 0
+                anchors.centerIn: parent
+                font.family: Theme.fontFamily; font.pixelSize: 20 * root.unit; color: Theme.textSecondary
+                text: "この分類のウィジェットはありません"
+            }
+        }
+        // 続きがあることを示す棒
         Rectangle {
-            id: noSpaceBanner
-            z: 2
-            anchors { bottom: foot.top; left: parent.left; right: parent.right; bottomMargin: 8 * root.unit
-                      leftMargin: Theme.margin * 1.5; rightMargin: Theme.margin * 1.5 }
-            height: noSpaceRow.implicitHeight + 24 * root.unit
+            visible: cards.contentWidth > cards.width + 1
+            anchors { bottom: parent.bottom; bottomMargin: 7 * root.unit }
+            height: 5 * root.unit
+            radius: height / 2
+            width: Math.max(40 * root.unit, cards.width * cards.width / Math.max(1, cards.contentWidth))
+            x: cards.x + (cards.width - width) * cards.contentX / Math.max(1, cards.contentWidth - cards.width)
+            color: Theme.mix(Theme.accent, Theme.panel, 0.4)
+        }
+
+        // ---- 追加できなかったときの知らせ(札の上に重ねる) ----
+        Rectangle {
+            anchors { fill: cards; bottomMargin: 2 * root.unit }
             radius: Theme.radius + 2
             color: Theme.mix(Theme.panel, Theme.warn, 0.22)
             border.width: 2
             border.color: Theme.warn
-            opacity: root.noSpaceShown ? 1 : 0
-            visible: opacity > 0
-            Behavior on opacity { NumberAnimation { duration: 160 } }
+            visible: root.noSpaceShown
             MouseArea { anchors.fill: parent; onClicked: root.noSpaceShown = false }
-            Row {
-                id: noSpaceRow
-                anchors { left: parent.left; right: parent.right; verticalCenter: parent.verticalCenter; leftMargin: 16 * root.unit; rightMargin: 16 * root.unit }
-                spacing: 12 * root.unit
-                MaterialIcon { anchors.verticalCenter: parent.verticalCenter; name: "warning"; size: 34 * root.unit; color: Theme.warn }
+            Column {
+                anchors { left: parent.left; right: parent.right; verticalCenter: parent.verticalCenter; margins: 16 * root.unit }
+                spacing: 8 * root.unit
                 Text {
-                    anchors.verticalCenter: parent.verticalCenter
-                    width: noSpaceRow.width - 46 * root.unit - (roomButton.visible ? roomButton.width + noSpaceRow.spacing : 0)
-                           - (newPageButton.visible ? newPageButton.width + noSpaceRow.spacing : 0)
+                    width: parent.width
                     wrapMode: Text.WordWrap
-                    font.family: Theme.fontFamily
-                    font.pixelSize: 19 * root.unit
-                    color: Theme.textPrimary
+                    font.family: Theme.fontFamily; font.pixelSize: 19 * root.unit; color: Theme.textPrimary
                     text: "このページには" + (root.pending ? "「" + root.pending.name + "」を" : "") + "置ける場所がありません。"
                           + (root.canAddPage || root.roomPage >= 0 ? "ほかのページに置きますか?" : "ウィジェットを消すか、小さくしてから追加してください")
                 }
-                ActionButton {
-                    id: roomButton
-                    anchors.verticalCenter: parent.verticalCenter
-                    visible: root.roomPage >= 0
-                    text: root.roomPage >= 0 && root.pages ? "「" + (root.pages.names[root.roomPage] || "") + "」に置く" : ""
-                    onClicked: root.addElsewhere(false)
-                }
-                ActionButton {
-                    id: newPageButton
-                    anchors.verticalCenter: parent.verticalCenter
-                    visible: root.canAddPage
-                    text: "新しいページに置く"
-                    onClicked: root.addElsewhere(true)
-                }
-            }
-        }
-
-        // ---- 下段 ----
-        Item {
-            id: foot
-            anchors { bottom: parent.bottom; left: parent.left; right: parent.right
-                      leftMargin: Theme.margin * 1.5; rightMargin: Theme.margin * 1.5 }
-            height: 96 * root.unit
-            Rectangle {
-                anchors { left: parent.left; right: parent.right; top: parent.top }
-                height: 1
-                color: Theme.panelBorder
-            }
-            ActionButton {
-                anchors { left: parent.left; verticalCenter: parent.verticalCenter }
-                text: root.confirmReset ? "もう一度押すと初期配置に戻します" : "初期配置に戻す"
-                onClicked: {
-                    if (!root.confirmReset) {
-                        root.confirmReset = true
-                        resetTimer.restart()
-                    } else {
-                        root.confirmReset = false
-                        if (root.area) root.area.resetLayout()
-                        root.close()
+                Row {
+                    spacing: 10 * root.unit
+                    ActionButton {
+                        visible: root.roomPage >= 0
+                        height: 52 * root.unit
+                        text: root.roomPage >= 0 && root.pages ? "「" + (root.pages.names[root.roomPage] || "") + "」に置く" : ""
+                        onClicked: root.addElsewhere(false)
                     }
+                    ActionButton { visible: root.canAddPage; height: 52 * root.unit; text: "新しいページに置く"; onClicked: root.addElsewhere(true) }
+                    ActionButton { height: 52 * root.unit; text: "やめる"; onClicked: root.noSpaceShown = false }
                 }
             }
-            Timer { id: resetTimer; interval: 4000; onTriggered: root.confirmReset = false }
-            ActionButton {
-                anchors { right: parent.right; verticalCenter: parent.verticalCenter }
-                selected: true
-                text: "閉じる"
-                onClicked: root.close()
-            }
         }
+    }
+
+    // ---- 運んでいる札(指の少し上に出す) ----
+    Card {
+        visible: root.dragEntry !== null
+        entry: root.dragEntry
+        width: 220 * root.unit
+        height: 62 * root.unit
+        x: root.dragX - width / 2
+        y: root.dragY - height - 14 * root.unit
+        pressed: true
+        opacity: root.dragFits ? 0.95 : 0.7
     }
 }

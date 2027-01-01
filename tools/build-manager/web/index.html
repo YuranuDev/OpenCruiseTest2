@@ -1,0 +1,295 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OpenCruise ビルド</title>
+<style>
+:root { color-scheme: light dark; --bg:#eef1f5; --card:#fff; --line:#d5dbe3; --text:#17202b; --sub:#5b6775; --accent:#2f6fb7; --on:#fff; --ok:#1d7f45; --warn:#9a5b00; --bad:#b3261e; --soft:#e7eff8; --log:#f6f8fa; }
+@media (prefers-color-scheme: dark) { :root { --bg:#12161b; --card:#1b2128; --line:#333c47; --text:#e8edf3; --sub:#9aa7b5; --accent:#7fb2ec; --on:#0f1419; --ok:#6fd39a; --warn:#f0b35a; --bad:#ff8a80; --soft:#24303d; --log:#151a20; } }
+* { box-sizing:border-box; }
+body { margin:0; background:var(--bg); color:var(--text); font:15px/1.6 "Segoe UI","Yu Gothic UI","Hiragino Sans","Noto Sans JP",sans-serif; }
+[hidden] { display:none !important; }
+header { display:flex; align-items:center; gap:12px; padding:12px 24px; background:var(--card); border-bottom:1px solid var(--line); }
+h1 { font-size:18px; margin:0; flex:1; } h2 { font-size:16px; margin:0 0 10px; }
+main { max-width:960px; margin:0 auto; padding:20px 16px 60px; display:grid; gap:16px; }
+section { background:var(--card); border:1px solid var(--line); border-radius:14px; padding:20px 22px; min-width:0; }
+p { margin:4px 0; } .sub { color:var(--sub); font-size:13.5px; } .ok { color:var(--ok); } .warn { color:var(--warn); } .bad { color:var(--bad); }
+button { font:inherit; padding:7px 16px; border-radius:9px; border:1px solid var(--line); background:var(--card); color:var(--text); cursor:pointer; white-space:nowrap; }
+button:hover:not(:disabled) { border-color:var(--accent); } button:disabled { opacity:.45; cursor:default; }
+button.main { background:var(--accent); border-color:var(--accent); color:var(--on); font-weight:600; } button.big { font-size:18px; padding:13px 30px; border-radius:12px; }
+button.link { border:0; background:none; color:var(--accent); padding:4px 6px; } button.danger { background:var(--bad); border-color:var(--bad); color:var(--card); font-weight:600; }
+:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+input:not([type=checkbox]):not([type=radio]), select { font:inherit; padding:8px 10px; border-radius:8px; border:1px solid var(--line); background:var(--bg); color:var(--text); width:100%; }
+label.field { display:block; margin:14px 0 0; } label.field > span { display:block; font-weight:600; margin-bottom:3px; }
+label.check { display:flex; gap:9px; align-items:flex-start; margin-top:12px; } label.check input { margin-top:5px; }
+.row { display:flex; gap:10px; align-items:center; flex-wrap:wrap; } .grow { flex:1; min-width:0; }
+#kind { font-size:27px; font-weight:700; line-height:1.35; margin:2px 0 8px; }
+ul { margin:6px 0; padding-left:1.3em; } li { margin:2px 0; overflow-wrap:anywhere; }
+.note { background:var(--soft); border-radius:9px; padding:8px 12px; margin-top:8px; font-size:14px; } .note.alert { background:none; border:1.5px solid var(--warn); }
+.steps { display:grid; gap:4px; margin:10px 0; } .step { display:flex; gap:10px; align-items:center; } .step i { width:20px; text-align:center; font-style:normal; font-weight:700; }
+.step.wait { color:var(--sub); } .step.run { font-weight:600; } .step.done i { color:var(--ok); } .step.fail { color:var(--bad); font-weight:600; } .step.run i { color:var(--accent); animation:spin 1.2s linear infinite; }
+@keyframes spin { to { transform:rotate(360deg); } } @media (prefers-reduced-motion: reduce) { .step.run i { animation:none; } }
+.bar { height:10px; border-radius:5px; background:var(--soft); overflow:hidden; } .bar > div { height:100%; background:var(--accent); width:0; transition:width .4s; }
+pre { background:var(--log); border:1px solid var(--line); border-radius:9px; padding:10px; margin:10px 0 0; height:260px; overflow:auto; font:12.5px/1.5 Consolas,"Cascadia Mono",monospace; white-space:pre-wrap; overflow-wrap:anywhere; }
+.item { border-top:1px solid var(--line); padding:12px 0; display:flex; gap:12px; align-items:center; flex-wrap:wrap; } .item:last-child { padding-bottom:0; }
+.tag { display:inline-block; font-size:12.5px; font-weight:600; padding:1px 10px; border-radius:99px; background:var(--soft); margin-right:8px; } .num { font-variant-numeric:tabular-nums; }
+dialog { border:1px solid var(--line); border-radius:14px; background:var(--card); color:var(--text); max-width:580px; width:calc(100% - 32px); padding:22px; } dialog::backdrop { background:#0008; }
+.disk { display:flex; gap:12px; border:1px solid var(--line); border-radius:10px; padding:10px 14px; margin-top:8px; cursor:pointer; align-items:flex-start; } .disk > span { min-width:0; overflow-wrap:anywhere; } .disk:has(input:checked) { border-color:var(--accent); background:var(--soft); } .disk input { margin-top:6px; }
+.end { justify-content:flex-end; margin-top:18px; }
+#toast { position:fixed; left:50%; bottom:24px; transform:translateX(-50%); background:var(--text); color:var(--bg); padding:10px 18px; border-radius:10px; max-width:90vw; z-index:9; }
+</style>
+
+<header><h1>OpenCruise ビルド</h1><button id="openSetup" hidden>設定</button></header>
+<main>
+  <section id="setup" hidden>
+    <h2 id="setupTitle">はじめの設定</h2>
+    <p class="sub">見つけた場所を入れてあります。違うところだけ直してください。</p>
+    <label class="field"><span>ビルドする Linux(WSL)</span><select id="distro"></select></label>
+    <label class="field"><span>OpenCruise のリポジトリ</span><input id="repo" list="repos" spellcheck="false"><datalist id="repos"></datalist><small class="sub" id="repoNote"></small></label>
+    <label class="field"><span>作業フォルダ(WSL の仮想ディスクの中。150 GB ほど使う)</span><input id="workDir" list="works" spellcheck="false"><datalist id="works"></datalist></label>
+    <div class="row" style="align-items:flex-end">
+      <label class="field" style="width:240px"><span>できたものの保存先</span><select id="drive"></select></label>
+      <label class="field grow"><span class="sub">フォルダ</span><input id="saveDir" spellcheck="false"></label>
+    </div>
+    <label class="check" id="pullRow"><input type="checkbox" id="pull"><span>ビルドの前に、GitHub の最新を取り込む<br><small class="sub">WSL の中のフォルダに、コミットしていない変更があるときは取り込みません</small></span></label>
+    <label class="check"><input type="checkbox" id="installer"><span>OS を作るときに、新しい PC に入れるためのインストーラーも作る</span></label>
+    <label class="check" id="licenseRow"><input type="checkbox" id="license"><span>OpenH264(H.264)と fdk-aac(AAC)のライセンス区分「commercial」を受け入れる<br><small class="sub">無いとビルドできません。人に配る・売るときは、特許の扱いを自分で確かめてください</small></span></label>
+    <p class="bad" id="setupError"></p>
+    <div class="row end"><button id="setupClose" hidden>やめる</button><button class="main" id="setupSave">はじめる</button></div>
+  </section>
+
+  <section id="plan" hidden>
+    <p class="sub">今回は</p>
+    <div id="kind">調べています…</div>
+    <div id="reasons"></div>
+    <div class="row" style="margin-top:16px"><button class="main big" id="go" disabled>ビルドして保存する</button><button id="other" hidden></button><span class="grow"></span><button class="link" id="again">もう一度調べる</button></div>
+    <div class="row sub" style="margin-top:14px"><label class="row">車に入っている OS <select id="carOs" style="width:auto"></select></label><span id="source" class="grow"></span></div>
+  </section>
+
+  <section id="job" hidden>
+    <div class="row"><h2 class="grow" id="jobTitle" style="margin:0"></h2><span class="sub num" id="jobTime"></span><button id="cancel">中止</button></div>
+    <div class="steps" id="steps"></div>
+    <div id="progress"><div class="bar"><div id="bar"></div></div><p class="sub num" id="now"></p></div>
+    <div id="outcome"></div>
+    <button class="link" id="logToggle">くわしいログを見る</button>
+    <pre id="log" hidden></pre>
+  </section>
+
+  <section id="library" hidden>
+    <div class="row"><h2 class="grow" style="margin:0">できたもの</h2><button class="link" id="openFolder">フォルダを開く</button></div>
+    <p class="sub" id="where"></p>
+    <div id="items"></div>
+  </section>
+</main>
+<dialog id="usb"></dialog><dialog id="server"></dialog><div id="toast" role="status" hidden></div>
+
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => "&#" + c.charCodeAt(0) + ";");
+let state = null, plan = null, lib = { items: [] }, from = 0, jobNumber = -1, wasRunning = false, showPast = false;
+
+async function api(path, body) {
+  let r;
+  try { r = await fetch("/api/" + path, { method: body ? "POST" : "GET", headers: { "X-OpenCruise-Build": "1", ...(body ? { "Content-Type": "application/json" } : {}) }, body: body && JSON.stringify(body) }); }
+  catch { throw new Error("管理画面の本体が終わっています。もう一度、OpenCruiseBuild.exe を開いてください"); }
+  const text = await r.text();
+  let j = null; try { j = text ? JSON.parse(text) : null; } catch { }
+  if (!r.ok) throw new Error(j?.error || (r.status === 403 ? "この窓は古くなっています。もう一度、OpenCruiseBuild.exe を開いてください" : "応答 " + r.status));
+  return j;
+}
+let toastTimer;
+function toast(text) { $("toast").textContent = text; $("toast").hidden = false; clearTimeout(toastTimer); toastTimer = setTimeout(() => $("toast").hidden = true, 6000); }
+const tryIt = f => async (...a) => { try { await f(...a); } catch (e) { toast(e.message); } };
+const size = n => n >= 1e9 ? (n / 1e9).toFixed(1) + " GB" : Math.max(1, Math.round(n / 1e6)) + " MB";
+const time = s => (s >= 3600 ? Math.floor(s / 3600) + " 時間 " : "") + Math.floor(s % 3600 / 60) + " 分" + (s < 3600 ? " " + s % 60 + " 秒" : "");
+// ビルド番号(UTC の YYYYMMDDhhmmss)を、この PC の時刻で見せる
+function when(b) { const d = new Date(Date.UTC(+b.slice(0, 4), +b.slice(4, 6) - 1, +b.slice(6, 8), +b.slice(8, 10), +b.slice(10, 12))); return `${d.getFullYear()}/${d.getMonth() + 1}/${d.getDate()} ${d.getHours()}:${String(d.getMinutes()).padStart(2, "0")}`; }
+const NAME = { app: "アプリの更新", os: "OS の更新", installer: "インストーラー" };
+
+// ---------------------------------------------------------------- はじめの設定
+async function openSetup(first) {
+  $("setup").hidden = false; $("plan").hidden = $("library").hidden = $("job").hidden = true;
+  $("setupTitle").textContent = first ? "はじめの設定" : "設定"; $("setupClose").hidden = first; $("setupSave").textContent = first ? "はじめる" : "保存する"; $("setupError").textContent = "";
+  const s = state.settings;
+  $("pull").checked = s.pull; $("installer").checked = s.installer; $("license").checked = s.licenseAccepted; $("licenseRow").hidden = s.licenseAccepted;
+  $("repo").value = s.repo; $("workDir").value = s.workDir; $("saveDir").value = s.saveDir;
+  const { distros } = await api("setup/distros");
+  if (!distros.length) { $("setupError").textContent = "WSL の Linux が見つかりません。管理者の PowerShell で wsl --install -d Ubuntu を実行し、再起動してから、もう一度開いてください"; $("setupSave").disabled = true; return; }
+  $("distro").innerHTML = distros.map(d => `<option>${esc(d)}</option>`).join(""); if (s.distro) $("distro").value = s.distro;
+  await findPlaces();
+}
+async function findPlaces() {
+  $("setupSave").disabled = true; $("repoNote").textContent = "探しています…";
+  try {
+    const f = await api("setup/find", { distro: $("distro").value });
+    $("repos").innerHTML = f.repos.map(r => `<option value="${esc(r)}">`).join(""); $("works").innerHTML = f.workdirs.map(r => `<option value="${esc(r)}">`).join("");
+    if (!$("repo").value) $("repo").value = f.repos[0] || "";
+    if (!$("workDir").value) $("workDir").value = f.workdirs[0] || "";
+    const drives = f.drives.sort((a, b) => a.system - b.system || b.free - a.free);      // Windows の入っていない、空きの多いものを先に
+    $("drive").innerHTML = drives.map(d => `<option value="${esc(d.name)}">${esc(d.name.replace(/\\$/, ""))} ${esc(d.label)}(空き ${size(d.free)})</option>`).join("");
+    if ($("saveDir").value) $("drive").value = drives.find(d => $("saveDir").value.toUpperCase().startsWith(d.name.toUpperCase()))?.name ?? ""; else pickDrive();
+  } finally { $("setupSave").disabled = false; repoNote(); }
+}
+const pickDrive = () => $("saveDir").value = $("drive").value.replace(/[\\/]*$/, $("drive").value.includes("\\") ? "\\" : "/") + "OpenCruise";
+function repoNote() {
+  const win = $("repo").value.startsWith("/mnt/");
+  $("repoNote").textContent = !$("repo").value ? "見つかりませんでした。scripts/build-os.sh があるフォルダを、Linux のパス(/home/… か /mnt/c/…)で入れてください" : win ? "Windows のフォルダです。保存した変更がそのまま入ります" : "WSL の中のフォルダです";
+  $("pullRow").hidden = win;
+}
+$("distro").onchange = tryIt(async () => { $("repo").value = $("workDir").value = ""; await findPlaces(); });
+$("drive").onchange = pickDrive; $("repo").oninput = repoNote;
+$("setupSave").onclick = async () => {
+  $("setupError").textContent = ""; $("setupSave").disabled = true;
+  try {
+    if (!$("license").checked && !$("licenseRow").hidden) throw new Error("ライセンス区分のチェックが要ります");
+    await api("setup/save", { distro: $("distro").value, repo: $("repo").value, workDir: $("workDir").value, saveDir: $("saveDir").value, license: $("license").checked, pull: $("pull").checked, installer: $("installer").checked });
+    $("setup").hidden = true; await poll(); await refresh();
+  } catch (e) { $("setupError").textContent = e.message; } finally { $("setupSave").disabled = false; }
+};
+$("setupClose").onclick = () => { $("setup").hidden = true; show(); };
+$("openSetup").onclick = tryIt(() => openSetup(false));
+
+// ---------------------------------------------------------------- 今回は何を作るか
+const KIND = { app: "アプリの更新で足ります", os: "OS の更新が要ります", reinstall: "入れ直しが要ります(更新では入りません)", none: "新しく作るものはありません" };
+async function judge(extra) {
+  plan = null; $("kind").textContent = "調べています…"; $("reasons").innerHTML = ""; $("go").disabled = true; $("other").hidden = true;
+  try { plan = await api("judge", extra || {}); } catch (e) { $("kind").textContent = "調べられませんでした"; $("reasons").innerHTML = `<p class="bad">${esc(e.message)}</p>`; return; }
+  const k = plan.kind, light = k === "app" || k === "none", have = plan.already && lib.items.find(i => i.kind === plan.already.kind && i.build === plan.already.build);
+  $("kind").textContent = KIND[k] + (have && k !== "none" ? "(もう作ってあります)" : "");
+  $("reasons").innerHTML = `<p class="sub">理由</p><ul>${plan.reasons.map(r => `<li>${esc(r)}</li>`).join("")}</ul>`
+    + (plan.also?.length ? `<p class="sub">アプリの変更も、いっしょに入ります</p><ul>${plan.also.map(r => `<li>${esc(r)}</li>`).join("")}</ul>` : "")
+    + (k === "reinstall" ? `<div class="note alert">インストーラーの USB で入れ直すと、<b>車の PC の中身(設定・録画・ウィジェットの配置)はすべて消えます</b>。要るものは先に写してください。</div>` : "")
+    + (plan.pulled ? `<div class="note">${esc(plan.pulled)}</div>` : "") + plan.notes.map(n => `<div class="note">${esc(n)}</div>`).join("");
+  const calm = have || k === "none";
+  $("go").textContent = have && k !== "none" ? "もう一度ビルドする" : k === "none" ? "それでもアプリを作る" : "ビルドして保存する";
+  $("go").className = calm ? "" : "main big"; $("go").disabled = false;
+  $("go").onclick = tryIt(() => build(light ? "app" : "os"));
+  $("other").hidden = !!plan.first; $("other").textContent = light ? "OS の更新を作る" : "アプリの更新だけを作る"; $("other").onclick = tryIt(() => build(light ? "os" : "app"));
+  $("carOs").innerHTML = plan.oses.length ? plan.oses.map(o => `<option value="${esc(o.build)}"${o.build === plan.base?.build ? " selected" : ""}>${when(o.build)}${o.delivered.length ? "(配った)" : ""}</option>`).join("") : "<option>まだ記録がありません</option>"; $("carOs").disabled = !plan.oses.length;
+  const s = plan.source; $("source").textContent = "ソース: " + (s.from === "github" ? "GitHub の main " : "") + (s.commit || "?") + (s.dirty ? " + コミットしていない変更" : "");
+}
+async function build(kind) {
+  if (kind === "app" && plan && (plan.kind === "os" || plan.kind === "reinstall") && !confirm("判断では OS の更新が要ります。アプリだけだと、車で動かないか、変更の一部が入りません。\n\nそれでもアプリだけを作りますか?")) return;
+  await api("build", { kind }); await poll();
+}
+$("again").onclick = () => judge(); $("carOs").onchange = () => judge({ carOs: $("carOs").value });
+$("cancel").onclick = tryIt(async () => { if (confirm("止めますか?" + (state.job.kind === "build" ? "\n次のビルドは、続きから始まります。" : ""))) { await api("cancel", {}); $("cancel").disabled = true; } });
+
+// ---------------------------------------------------------------- 動いている仕事
+function drawJob(j) {
+  if (j.number !== jobNumber) { jobNumber = j.number; $("log").textContent = ""; $("cancel").disabled = false; }
+  if (j.log.length) { const el = $("log"), end = el.scrollTop + el.clientHeight > el.scrollHeight - 30; el.append(j.log.join("\n") + "\n"); if (el.textContent.length > 400000) el.textContent = el.textContent.slice(-250000); if (end) el.scrollTop = el.scrollHeight; }
+  from = j.next;
+  $("jobTitle").textContent = j.title; $("jobTime").textContent = j.number ? time(j.seconds) : ""; $("cancel").hidden = !j.running;
+  const html = j.steps.map(s => `<div class="step ${s.state}"><i aria-hidden="true">${{ wait: "・", run: "◠", done: "✓", fail: "✕" }[s.state]}</i>${esc(s.text)}</div>`).join("");
+  if ($("steps").dataset.html !== html) { $("steps").innerHTML = html; $("steps").dataset.html = html; }       // 変わらないときは作り直さない(回る印が止まらないように)
+  $("progress").hidden = !j.running || !j.total;
+  if (j.total) { $("bar").style.width = Math.min(100, j.done / j.total * 100) + "%"; $("now").textContent = (j.total < 1e6 ? `${j.done} / ${j.total}` : `${size(j.done)} / ${size(j.total)}`) + (j.now ? "  " + j.now : ""); }
+  document.title = j.running ? (j.total ? Math.floor(j.done / j.total * 100) + "% " : "") + j.title : "OpenCruise ビルド";
+}
+function outcome(j) {
+  const r = j.result, el = $("outcome"); el.innerHTML = "";
+  if (j.running || !j.number) return;
+  const add = (html, buttons = []) => {
+    const d = document.createElement("div"); d.className = "note"; d.innerHTML = html;
+    const row = document.createElement("div"); row.className = "row"; row.style.marginTop = "8px";
+    for (const [t, f, main] of buttons) { const b = document.createElement("button"); b.textContent = t; if (main) b.className = "main"; b.onclick = tryIt(f); row.append(b); }
+    if (buttons.length) d.append(row); el.append(d);
+  };
+  if (j.error) return add(`<b class="bad">${esc(j.error)}</b>`, j.kind === "build" ? [["もう一度やる", () => build(j.title.startsWith("アプリ") ? "app" : "os"), true]] : []);
+  if (r?.needOs) return add(`<b>このアプリは、車の OS に無い部品が要ります</b><br>${esc(r.lacks.join("、"))}<br>アプリだけでは動かないので、保存しませんでした。OS の更新なら、部品もいっしょに入ります。`, [["OS の更新を作る", () => build("os"), true]]);
+  if (j.kind === "build") {
+    const b = { kind: r.kind, build: r.build }, inst = r.files.some(f => f.folder);
+    const buttons = plan?.kind === "reinstall" && inst ? [["入れ直し用の USB を作る", () => openUsb({ kind: "installer", build: r.build }), true]] : [["USB を作る", () => openUsb(b), true], ["公開する", () => publish(b)]];
+    return add(`<b class="ok">できました</b>  ${NAME[r.kind]} ${when(r.build)}${inst ? "(インストーラーも)" : ""}`, buttons);
+  }
+  const pull = r?.ejected ? "もう抜いて大丈夫です。" : "Windows の「ハードウェアの安全な取り外し」をしてから抜いてください。";
+  if (j.kind === "usb") return add(r.usb === "installer"
+    ? `<b class="ok">新しい PC 用の USB ができました</b><br>${pull}<br>入れたい PC に挿し、その USB から起動します(UEFI。セキュアブートはオフ)。画面に出るディスクの番号を選ぶと、そのディスクの中身を消して入れます。`
+    : `<b class="ok">更新用の USB ができました</b><br>${pull}<br>車に挿して、設定 > システム > アップデート で「更新する」を押してください。`);
+  if (j.kind === "publish") add(`<b class="ok">公開しました</b><br>車のアップデートの画面に出ます(車は起動のあとと、6 時間ごとに確かめます)。`);
+}
+$("logToggle").onclick = () => { $("log").hidden = !$("log").hidden; $("logToggle").textContent = $("log").hidden ? "くわしいログを見る" : "ログを閉じる"; $("log").scrollTop = $("log").scrollHeight; };
+
+// ---------------------------------------------------------------- できたもの
+function drawItems() {
+  $("where").innerHTML = lib.online ? `${esc(state.settings.saveDir)}  空き ${size(lib.free)}` : `<span class="bad">保存先のディスクがつながっていません: ${esc(state.settings.saveDir)}</span>`;
+  const el = $("items"); el.innerHTML = lib.items.length ? "" : `<p class="sub">まだありません</p>`;
+  const list = showPast ? lib.items : ["app", "os", "installer"].map(k => lib.items.find(i => i.kind === k)).filter(Boolean);
+  for (const i of list) {
+    const d = document.createElement("div"); d.className = "item";
+    d.innerHTML = `<div class="grow"><span class="tag">${NAME[i.kind]}</span><b class="num">${when(i.build)}</b> <span class="sub num">${size(i.size)}</span><p class="sub" style="overflow-wrap:anywhere">${esc(i.kind === "installer" ? "新しい PC に入れる・入れ直すときに使う" : i.notes)}</p></div>`;
+    const u = document.createElement("button"); u.textContent = "USB を作る"; u.disabled = state.job.running; u.onclick = tryIt(() => openUsb(i)); d.append(u);
+    if (i.kind !== "installer") { const p = document.createElement("button"); p.textContent = "公開する"; p.disabled = state.job.running; p.onclick = tryIt(() => publish(i)); d.append(p); }
+    el.append(d);
+  }
+  if (lib.items.length > list.length || showPast) { const b = document.createElement("button"); b.className = "link"; b.textContent = showPast ? "新しいものだけにする" : `前に作ったものも見る(${lib.items.length - list.length} 個)`; b.onclick = () => { showPast = !showPast; drawItems(); }; el.append(b); }
+}
+$("openFolder").onclick = tryIt(() => api("open", {}));
+
+// ---------------------------------------------------------------- USB
+async function openUsb(item) {
+  const box = $("usb"), inst = item.kind === "installer"; let chosen = null, disks = [];
+  box.innerHTML = `<h2>${inst ? "新しい PC 用の USB を作る" : "更新用の USB を作る"}</h2><p>${NAME[item.kind]} <span class="num">${when(item.build)}</span></p><p class="sub">${inst ? "この USB から起動して、OpenCruise を PC に入れます。" : "車に挿して更新するための USB です。中のほかのファイルは消しません。"}</p><div id="disks"></div><div id="usbNote"></div><div class="row end"><button id="usbAgain" class="link">USB を探し直す</button><span class="grow"></span><button id="usbNo">やめる</button><button id="usbGo" class="main" disabled>作る</button></div>`;
+  box.showModal();
+  const pick = () => {
+    const el = $("usbNote"); chosen = null; $("usbGo").disabled = true; $("usbGo").className = "main"; $("usbGo").textContent = "作る"; el.innerHTML = "";
+    const r = box.querySelector("input[name=disk]:checked"); if (!r) return;
+    const d = disks[+r.value], v = d.volumes.find(v => inst ? v.fs === "FAT32" : v.fs !== "");
+    if (inst && !v) {
+      if (!d.canFormat) { el.innerHTML = `<div class="note alert">FAT32 ではなく、260 GB より大きいので、まちがいを防ぐためフォーマットもしません。別の USB メモリを使ってください。</div>`; return; }
+      el.innerHTML = `<div class="note alert"><b>この USB メモリの中身はすべて消えます。</b><br>起動できる形(FAT32)にするため、「${esc(d.name)}」(${size(d.size)})をフォーマットします。管理者の確認が出ます。<label class="check"><input type="checkbox" id="erase"><span>「${esc(d.name)}」の中身を消してよい</span></label></div>`;
+      $("usbGo").className = "danger"; $("usbGo").textContent = "消して作る"; chosen = { number: d.number, disk: d.id, format: true };
+      $("erase").onchange = e => $("usbGo").disabled = !e.target.checked; return;
+    }
+    if (!v) { el.innerHTML = `<div class="note alert">この USB メモリは読めない形です。Windows でフォーマット(FAT32 か exFAT)してから、探し直してください。</div>`; return; }
+    if (inst) el.innerHTML = `<div class="note">USB メモリの直下に、起動に使うファイル(EFI・opencruise-os・install.sh・README.txt)を置きます。同じ名前のファイルは置き換わります。</div>`;
+    else el.innerHTML = (v.old ? `<div class="note">opencruise-update フォルダにある前の更新ファイル ${v.old} 個は消して、新しいものに入れ替えます。</div>` : "") + (/^NTFS$/i.test(v.fs) ? `<div class="note alert">NTFS の USB メモリは、車で読めないことがあります。FAT32 か exFAT がおすすめです。</div>` : "");
+    chosen = { number: d.number, disk: d.id, letter: v.letter, format: false }; $("usbGo").disabled = false;
+  };
+  const load = async () => {
+    $("disks").innerHTML = `<p class="sub">USB メモリを探しています…</p>`; $("usbNote").innerHTML = ""; $("usbGo").disabled = true;
+    try { disks = (await api("usb")).disks; } catch (e) { $("disks").innerHTML = `<p class="bad">${esc(e.message)}</p>`; return; }
+    $("disks").innerHTML = disks.length ? disks.map((d, n) => `<label class="disk"><input type="radio" name="disk" value="${n}"${disks.length === 1 ? " checked" : ""}><span><b>${esc(d.name)}</b> ${size(d.size)}<br><span class="sub">${d.volumes.length ? d.volumes.map(v => `${esc(v.letter.length === 1 ? v.letter + ":" : v.letter)} ${esc(v.label)} ${esc(v.fs || "形式不明")}、空き ${size(v.free)}`).join(" / ") : "ドライブ文字なし"}</span></span></label>`).join("") : `<p class="warn">USB メモリが見つかりません。挿してから「USB を探し直す」を押してください。</p>`;
+    box.querySelectorAll("input[name=disk]").forEach(r => r.onchange = pick); pick();
+  };
+  $("usbAgain").onclick = load; $("usbNo").onclick = () => box.close();
+  $("usbGo").onclick = tryIt(async () => { await api("usb", { kind: item.kind, build: item.build, ...chosen }); box.close(); await poll(); scrollTo({ top: 0, behavior: "smooth" }); });
+  await load();
+}
+
+// ---------------------------------------------------------------- 公開
+async function publish(item) {
+  if (!state.settings.serverUrl || !state.settings.hasPassword) return openServer(item);
+  if (!confirm(`${NAME[item.kind]}(${when(item.build)})を公開しますか?\n\n${state.settings.serverUrl} へ送り、車に「新しい版があります」と出るようになります。`)) return;
+  await api("publish", { kind: item.kind, build: item.build }); await poll(); scrollTo({ top: 0, behavior: "smooth" });
+}
+function openServer(item) {
+  const box = $("server");
+  box.innerHTML = `<h2>更新サーバーをつなぐ</h2><p class="sub">家の Windows Server などで動いている「OpenCruise 更新サーバー」です。1 回だけ入れます。</p><label class="field"><span>アドレス</span><input id="sUrl" placeholder="http://192.168.1.20:8765" value="${esc(state.settings.serverUrl)}" spellcheck="false"></label><label class="field"><span>管理画面のパスワード</span><input id="sPass" type="password" autocomplete="off"></label><p class="sub">パスワードは、この Windows のユーザーだけが読める形で保存します。</p><p class="bad" id="sError"></p><div class="row end"><button id="sNo">やめる</button><button class="main" id="sOk">つなぐ</button></div>`;
+  box.showModal(); $("sNo").onclick = () => box.close();
+  $("sOk").onclick = async () => { $("sOk").disabled = true; $("sError").textContent = ""; try { await api("server", { url: $("sUrl").value, password: $("sPass").value }); box.close(); await poll(); await publish(item); } catch (e) { $("sError").textContent = e.message; if (!box.open) toast(e.message); } finally { $("sOk").disabled = false; } };
+}
+
+// ---------------------------------------------------------------- 全体
+function show() {
+  if (!$("setup").hidden) return;
+  const j = state.job;
+  $("openSetup").hidden = !state.ready || j.running; $("plan").hidden = !state.ready || j.running; $("job").hidden = !j.number; $("library").hidden = !state.ready;
+}
+async function refresh() { lib = await api("items"); drawItems(); show(); if (!state.job.running) await judge(); }
+async function poll() {
+  state = await api("state?from=" + from);
+  drawJob(state.job);
+  const changed = wasRunning !== state.job.running; wasRunning = state.job.running;
+  show();
+  if (changed) { outcome(state.job); lib = await api("items"); drawItems(); if (!state.job.running && $("setup").hidden) judge(); }
+}
+(async () => {
+  try { await poll(); outcome(state.job); if (state.ready) await refresh(); else await openSetup(true); } catch (e) { toast(e.message); }
+  const loop = async () => { try { await poll(); } catch (e) { toast(e.message); } setTimeout(loop, state?.job.running ? 1000 : 3000); };
+  setTimeout(loop, 1000);
+})();
+</script>
+</html>

@@ -40,6 +40,7 @@ Rectangle {
             aaEditLook = "half"
             aaHistory.begin()
         } else {
+            aaPicker.close()
             aaWidgets.clearSelection()
             aaHistory.end()
         }
@@ -141,7 +142,7 @@ Rectangle {
                 font.pixelSize: 20
                 font.bold: true
                 color: Theme.textPrimary
-                text: aaWidgets.selection.length > 0 ? aaWidgets.selection.length + " 個選択" : "Android Auto 画面の編集中"
+                text: aaPicker.open ? "追加" : "Android Auto 画面の編集中"
             }
         }
         EditDoneButton {
@@ -152,8 +153,13 @@ Rectangle {
 
     // ---- 本体 ----
     Item {
+        id: aaBody
         opacity: root.aaFade
         visible: root.aaFade > 0
+        // 追加パネルを開いている間は、全体がパネルの上に収まるように縮める
+        transformOrigin: Item.Top
+        scale: aaPicker.open ? Math.min(1, Math.max(0.2, (root.height - aaPicker.sheetHeight - y - Theme.margin) / Math.max(1, height))) : 1
+        Behavior on scale { NumberAnimation { duration: 220; easing.type: Easing.OutCubic } }
         anchors {
             top: root.aaEditing ? header.bottom : parent.top; bottom: parent.bottom; left: parent.left; right: parent.right
             // 余白は初期画面のウィジェット配置エリアと同じ
@@ -176,6 +182,7 @@ Rectangle {
             editMode: root.aaEditing && root.aaEditPanel === "widgets"
             onSettingsRequested: (wid) => aaSettings.show(wid)
             onPickerRequested: (cell) => aaPicker.show(cell)
+            onEditRequested: root.aaEditing = true
             editLook: root.aaEditLook
             multiSelect: root.aaMultiSelect
         }
@@ -415,10 +422,19 @@ Rectangle {
         multiSelect: root.aaMultiSelect
         onMultiSelectRequested: (on) => root.aaMultiSelect = on
         onAddRequested: aaPicker.show(null)
-        onSettingsRequested: (entries) => root.openAaSettingsFor(entries)
         panelMode: root.aaEditPanel
         onPanelModeRequested: (mode) => root.aaEditPanel = mode
         onLookRequested: root.openLook()
+    }
+    WidgetActionMenu {
+        anchors.fill: parent
+        z: 18
+        region: aaBody
+        area: aaWidgets
+        active: root.aaEditing && root.showAa && !aaPicker.open && !aaSettings.open && !aaEditBar.moreOpen
+        multiSelect: root.aaMultiSelect
+        onMultiSelectRequested: (on) => root.aaMultiSelect = on
+        onSettingsRequested: (entries) => root.openAaSettingsFor(entries)
     }
 
     // ---- Android Auto 画面のウィジェットの設定ダイアログ・追加パネル ----

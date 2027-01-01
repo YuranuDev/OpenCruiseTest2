@@ -74,14 +74,9 @@ Rectangle {
     function groupOf(id) { for (const g of groups) if (g.id === id) return g; return groups[0] }
     readonly property bool updateWaiting: QuickActions.stateOf("update").dot === true
 
-    property var lastInGroup: ({})          // 分類ごとに、最後に見ていたページ
-    onCurrentIndexChanged: if (current) lastInGroup[current.group] = currentIndex
+    // 分類を押したら、いつもその分類の最初のページを開く(押した名前と開くページがずれないように、前に見ていたページは覚えない)
     function openGroup(id) {
-        let index = lastInGroup[id]
-        if (index === undefined) for (let i = 0; i < categories.length; ++i) if (categories[i].group === id) { index = i; break }
-        if (index === undefined) return
-        currentIndex = index
-        mode = "detail"
+        for (let i = 0; i < categories.length; ++i) if (categories[i].group === id) { currentIndex = i; mode = "detail"; return }
     }
     // ほかの画面から、ページを直接開く
     function openPage(key) {

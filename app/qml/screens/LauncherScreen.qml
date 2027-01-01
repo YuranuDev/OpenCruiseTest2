@@ -1,6 +1,7 @@
-// 初期画面: 画面いっぱいのウィジェット配置エリア(ページごと。時計・あいさつもウィジェット)と、いちばん下のページの点。
+// 初期画面: 画面いっぱいのウィジェット配置エリア(ページごと。時計・あいさつもウィジェット)と、いちばん下のページの点・「編集」。
 // 画面を移るボタン・時刻・お知らせ・音量は、どの画面でも出ているバー(NavBar。Main.qml)にある。
-// 編集モードの間だけ、上に見出し(ページのタブ・完了)、下に編集用のバーを出す(その分、ウィジェットの場所は狭くなる)。
+// 編集モード(右下の「編集」か、長押しで入る)の間だけ、上に見出し(ページのタブ・完了)、下に編集用のバーを出す(その分、ウィジェットの場所は狭くなる)。
+// 選んだウィジェットの操作は、その横に出るメニュー(WidgetActionMenu)。追加パネルを開いている間は、ページ全体を縮めて、パネルの上に見せる。
 // 飾りの画像(キャラなど): ページごとに、画面のどこにでも置ける。
 //  奥(ウィジェット・バーの後ろ)・パネル(ウィジェットのパネルの上、中身の下)・手前(ウィジェットの前。タッチは下へ通す)の 3 層。
 //  編集モードの「画像」で置き直す(DecorationEditor。選んだ画像の操作は下の DecorationPanel)。
@@ -18,7 +19,7 @@ Item {
 
     // ウィジェットの追加パネルを開く
     function openPicker() { picker.show(null) }
-    // ウィジェットの編集モード(「編集」で入り、右上の「完了」で出る。下に編集用のバーが出る)
+    // ウィジェットの編集モード(「編集」か長押しで入り、右上の「完了」で出る。下に編集用のバーが出る)
     readonly property bool editing: editingOn
     property bool editingOn: false
     // 編集モードの対象。配置・飾り・テーマ・壁紙を分けて、操作を一列に詰め込まない
@@ -38,6 +39,7 @@ Item {
             widgetPages.history.end()
         }
         if (!on) {
+            picker.close()
             settingsDialog.close()
             decorPicker.close()
         }
@@ -49,7 +51,7 @@ Item {
         editPanel = mode
         decorStore.selectedId = ""
         if (mode !== "decor") decorPicker.close()
-        if (mode !== "widgets") settingsDialog.close()
+        if (mode !== "widgets") { settingsDialog.close(); picker.close() }
     }
     function setDecorEditing(on) {
         setEditPanel(on ? "decor" : "widgets")
@@ -67,6 +69,7 @@ Item {
     DecorationLayer {
         anchors.fill: parent
         z: -1
+        visible: !picker.open      // ページを縮めて見せている間は、位置が合わないので出さない
         store: decorStore
         layerName: "back"
         editing: root.decorEditing
@@ -92,14 +95,40 @@ Item {
         }
         height: 104 * root.unit
     }
-    // ページの点(ページが 2 つ以上のとき)
-    PageDots {
+    // いちばん下: ページの点(ページが 2 つ以上のとき)と「編集」
+    Item {
         id: dots
         anchors { left: parent.left; right: parent.right; bottom: parent.bottom }
-        height: visible ? 32 * root.unit : 0
-        visible: !root.editing && widgetPages.count > 1
-        pages: widgetPages
-        onMenuRequested: (index) => pageMenu.show(index)
+        height: visible ? 46 * root.unit : 0
+        visible: !root.editing
+        PageDots {
+            anchors.fill: parent
+            visible: widgetPages.count > 1
+            pages: widgetPages
+            onMenuRequested: (index) => pageMenu.show(index)
+        }
+        Rectangle {
+            id: editButton
+            anchors { right: parent.right; rightMargin: Theme.margin; verticalCenter: parent.verticalCenter }
+            width: editRow.implicitWidth + 30 * root.unit
+            height: 38 * root.unit
+            radius: height / 2
+            color: Theme.mix(Theme.panel, Theme.accent, editMouse.pressed ? 0.35 : 0)
+            border.width: 1
+            border.color: editMouse.pressed ? Theme.accent : Theme.panelBorder
+            Row {
+                id: editRow
+                anchors.centerIn: parent
+                spacing: 6 * root.unit
+                MaterialIcon { anchors.verticalCenter: parent.verticalCenter; name: "edit"; size: 21 * root.unit; color: Theme.accent }
+                Text { anchors.verticalCenter: parent.verticalCenter; font.family: Theme.fontFamily; font.pixelSize: 17 * root.unit; font.bold: true; color: Theme.textPrimary; text: "編集" }
+            }
+            MouseArea {   // 見た目より少し広く受ける
+                id: editMouse
+                anchors { fill: parent; leftMargin: -16 * root.unit; rightMargin: -Theme.margin; topMargin: -8 * root.unit; bottomMargin: -8 * root.unit }
+                onClicked: root.setEditing(true)
+            }
+        }
     }
 
     // ---- 上: 編集モードの見出し(左に見出し、中央にページのタブ、右に「完了」) ----
@@ -125,7 +154,7 @@ Item {
                 font.pixelSize: 20
                 font.bold: true
                 color: Theme.textPrimary
-                text: widgetPages.selectionCount > 0 ? widgetPages.selectionCount + " 個選択" : "編集中"
+                text: picker.open ? "追加" : "編集中"
             }
         }
 
@@ -155,6 +184,10 @@ Item {
             leftMargin: Theme.margin; rightMargin: Theme.margin
             topMargin: Theme.margin; bottomMargin: root.editing || !dots.visible ? Theme.margin : 0
         }
+        // 追加パネルを開いている間は、ページ全体がパネルの上に収まるように縮める
+        transformOrigin: Item.Top
+        scale: picker.open ? Math.min(1, Math.max(0.2, (root.height - picker.sheetHeight - y - Theme.margin) / Math.max(1, height))) : 1
+        Behavior on scale { NumberAnimation { duration: 220; easing.type: Easing.OutCubic } }
 
         WidgetPages {
             id: widgetPages
@@ -167,7 +200,8 @@ Item {
             opacity: root.decorEditing ? 0.55 : 1
             Behavior on opacity { NumberAnimation { duration: 180 } }
             onSettingsRequested: (area, wid) => { settingsDialog.area = area; settingsDialog.show(wid) }
-            onPickerRequested: (cell) => picker.show(cell)
+            onPickerRequested: (cell) => { if (!root.editing) root.setEditing(true); picker.show(cell) }
+            onEditRequested: if (!root.editing) root.setEditing(true)
         }
     }
 
@@ -175,6 +209,7 @@ Item {
     DecorationLayer {
         anchors.fill: parent
         z: 15
+        visible: !picker.open
         store: decorStore
         layerName: "front"
         editing: root.decorEditing
@@ -215,6 +250,17 @@ Item {
         canUndo: decorStore.canUndo
         onUndoRequested: decorStore.undo()
         onAddRequested: root.openPicker()
+    }
+    // 選んだウィジェットの操作(ウィジェットの横)
+    WidgetActionMenu {
+        anchors.fill: parent
+        z: 18
+        region: main
+        area: widgetPages.currentArea
+        pages: widgetPages
+        active: root.editing && root.editPanel === "widgets" && !picker.open && !settingsDialog.open && !editBar.moreOpen
+        multiSelect: widgetPages.multiSelect
+        onMultiSelectRequested: (on) => widgetPages.multiSelect = on
         onSettingsRequested: (entries) => root.openSettingsFor(entries)
     }
 
@@ -230,7 +276,7 @@ Item {
         store: decorStore
     }
 
-    // ---- 設定ダイアログ・追加パネル(画面全体に重ねる) ----
+    // ---- 設定ダイアログ・追加パネル(下から出す) ----
     WidgetSettingsDialog {
         id: settingsDialog
         anchors.fill: parent

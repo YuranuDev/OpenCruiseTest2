@@ -25,7 +25,7 @@ Item {
     onEditingChanged: {
         multiSelect = false
         if (editing) { editLook = "half"; undoLog.begin() }
-        else { board.clearSelection(); undoLog.end() }
+        else { picker.close(); board.clearSelection(); undoLog.end() }
     }
 
     RaceRangeData { id: d; active: root.visible; wantSplits: true }
@@ -229,23 +229,17 @@ Item {
         }
     }
 
-    // ---------------------------------------------------------------- 編集中: 上の場所に、見出しと編集用のバー
+    // ---------------------------------------------------------------- 編集中: 上の場所に、編集用のバー
     Item {
         anchors { left: parent.left; right: parent.right; top: parent.top }
         height: hero.height
-        visible: root.editing
-        Text {
-            anchors { left: parent.left; right: parent.right; top: parent.top; bottom: editBar.top; bottomMargin: 8 * root.u }
-            horizontalAlignment: Text.AlignHCenter
-            verticalAlignment: Text.AlignVCenter
-            wrapMode: Text.Wrap
-            font.family: Theme.fontFamily; font.pixelSize: 21 * root.u; color: Theme.textPrimary
-            text: board.selection.length > 0 ? board.selection.length + " 個選択中です" : "空いているマスか「追加」を押すと、ウィジェットを足せます。ドラッグで移動、押すと大きさの変更と削除ができます"
-        }
+        z: 2                                  // 「その他」を、下のウィジェットの上に出す
+        visible: root.editing && !picker.open
         WidgetEditBar {
             id: editBar
             anchors { left: parent.left; right: parent.right; bottom: parent.bottom }
             height: Math.min(108 * root.u, parent.height * 0.5)
+            menuBelow: true
             area: board
             history: undoLog
             placeOnly: true
@@ -254,12 +248,6 @@ Item {
             multiSelect: root.multiSelect
             onMultiSelectRequested: (on) => root.multiSelect = on
             onAddRequested: picker.show(null)
-            onSettingsRequested: (entries) => {
-                if (entries.length === 0) return
-                settings.area = board
-                if (entries.length > 1) settings.showMulti(entries)
-                else settings.show(entries[0].wid)
-            }
         }
     }
 
@@ -299,10 +287,37 @@ Item {
         editLook: root.editLook
         multiSelect: root.multiSelect
         onSettingsRequested: (wid) => { settings.area = board; settings.show(wid) }
+        onEditRequested: root.editing = true
         onPickerRequested: (cell) => { if (!root.editing) root.editing = true; picker.show(cell) }
     }
 
     RaceRangeDialog { id: dialog; parent: root.overlay; anchors.fill: parent; z: 11 }
     WidgetSettingsDialog { id: settings; parent: root.overlay; anchors.fill: parent; z: 12; area: board }
-    WidgetPicker { id: picker; parent: root.overlay; anchors.fill: parent; z: 13; area: board; extraGenres: WidgetRegistry.raceGenres }
+    WidgetActionMenu {
+        parent: root.overlay
+        anchors.fill: parent
+        z: 11
+        region: board
+        area: board
+        active: root.visible && root.editing && !picker.open && !settings.open && !editBar.moreOpen
+        multiSelect: root.multiSelect
+        onMultiSelectRequested: (on) => root.multiSelect = on
+        onSettingsRequested: (entries) => {
+            if (entries.length === 0) return
+            settings.area = board
+            if (entries.length > 1) settings.showMulti(entries)
+            else settings.show(entries[0].wid)
+        }
+    }
+    // ウィジェットの場所が画面の下にあるので、追加パネルは上から出す(場所に重ならない高さ)
+    WidgetPicker {
+        id: picker
+        parent: root.overlay
+        anchors.fill: parent
+        z: 13
+        area: board
+        extraGenres: WidgetRegistry.raceGenres
+        atTop: true
+        sheetHeight: { root.width; root.height; board.y; height; return Math.min(316 * root.u, board.mapToItem(root.overlay, 0, 0).y - 4 * root.u) }
+    }
 }
